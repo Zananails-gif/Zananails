@@ -299,3 +299,10 @@ textarea{font:inherit;font-size:16px;border:1px solid var(--line2);border-radius
 .cal-lg{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-2px;border:1px solid var(--line)}
 .cal-lg.off{background:var(--line2)}.cal-lg.brk{background:repeating-linear-gradient(135deg,var(--surface),var(--surface) 3px,var(--line2) 3px,var(--line2) 6px)}.cal-lg.sel{background:var(--accent-soft);border-color:var(--accent)}
 .cal-panel{border:2px solid var(--accent)}
+/* share link page */
+.qr-box{width:120px;flex-shrink:0}
+.qr-box .qr{width:120px;height:120px;display:block;border:1px solid var(--line);border-radius:12px;background:#fff}
+.qr-ph{width:120px;height:120px;border-radius:12px;background:var(--soft2)}
+.vk-ic{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:5px;background:#0077FF;color:#fff;font-size:9px;font-weight:800}
+.msgbtns .msg-vk{grid-column:auto}
+.btn.mlink{width:auto;flex:0 0 auto;padding:0 12px}

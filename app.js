@@ -55,7 +55,10 @@ const SID = (() => {
   let standalone = false; try { standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true; } catch (e) {}
   return standalone ? (clean(lsGet("nb-salon", "")) || null) : null;
 })();
-const lsk = k => SID ? k + "@" + SID : k;   // per-salon phone storage (my bookings, seen alerts)
+const lsk = k => SID ? k + "@" + SID : k;
+// ?m=<master id> — a master's personal link: the client's booking starts with that master chosen
+const PRE_ARTIST = (() => { try { return String(new URLSearchParams(location.search).get("m") || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40); } catch (e) { return ""; } })();
+const preArtist = () => PRE_ARTIST && SET && SET.artists.some(a => a.id === PRE_ARTIST) ? PRE_ARTIST : "";   // per-salon phone storage (my bookings, seen alerts)
 const salonUrl = (sid, owner) => location.origin + location.pathname + "?s=" + (sid || "main") + (owner ? "#owner" : "");
 
 const ICON = {
@@ -1323,6 +1326,7 @@ function vHome() {
     <div class="meta"><span>${ICON.clock}${esc(hoursText())}</span>${SET.area ? `<span>${ICON.pin}${esc(SET.area)}</span>` : ""}</div>
     ${SET.phone ? `<div class="stack" style="gap:6px"><a class="call" href="tel:${esc(phoneDigits)}">${ICON.phone}Позвонить</a><span class="tiny muted" style="text-align:center;user-select:all">${esc(SET.phone)}</span></div>` : ""}
   </div>
+  ${preArtist() ? `<div class="card row" style="gap:12px">${avatar(preArtist(), artistName(preArtist()), 44)}<div><b>Запись к мастеру ${esc(artistName(preArtist()))}</b><div class="tiny muted">Выберите услугу — мастер уже выбран</div></div></div>` : ""}
   ${worksStrip()}
   ${installBlock()}
   <section class="stack">
@@ -1918,6 +1922,76 @@ async function delCalBulk() {
   } catch (err) { S.calErr = errText(err); }
   S.saving = false; render(true);
 }
+/* ================= «Ссылка для клиентов»: share the booking link, QR code, poster, masters' own links ================= */
+const clientLink = aid => { const u = appLink().split("#")[0]; return aid ? u + (u.includes("?") ? "&" : "?") + "m=" + encodeURIComponent(aid) : u; };
+const shareText = () => (S.shareTxt != null ? S.shareTxt : "Записывайтесь онлайн в «" + ((SET && SET.name) || "салон") + "» 💅 Выбирайте мастера и удобное время: " + clientLink());
+let QRLIB = null;
+function loadQr() {
+  if (window.qrcode) return Promise.resolve(window.qrcode);
+  return QRLIB || (QRLIB = new Promise((ok, bad) => { const sc = document.createElement("script"); sc.src = "https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js";
+    sc.onload = () => window.qrcode ? ok(window.qrcode) : bad(new Error("qr")); sc.onerror = () => { QRLIB = null; bad(new Error("Не удалось сделать QR-код. Проверьте интернет.")); }; document.head.appendChild(sc); }));
+}
+function qrMatrix(text) { const q = window.qrcode(0, "M"); q.addData(text); q.make(); const n = q.getModuleCount(), m = []; for (let r = 0; r < n; r++) { m.push([]); for (let c = 0; c < n; c++) m[r].push(q.isDark(r, c)); } return m; }
+function qrSvg(text) {
+  if (!window.qrcode) { loadQr().then(() => renderSoon(true)).catch(() => {}); return `<div class="qr-ph" aria-hidden="true"></div>`; }
+  const m = qrMatrix(text), n = m.length; let d = "";
+  m.forEach((row, r) => row.forEach((on, c) => { if (on) d += `M${c + 2} ${r + 2}h1v1h-1z`; }));
+  return `<svg class="qr" viewBox="0 0 ${n + 4} ${n + 4}" role="img" aria-label="QR-код ссылки на онлайн-запись" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="#1F1A1C"/></svg>`;
+}
+const shareBtns = (url, text) => `<div class="msgbtns">
+    <a class="btn sm ghost msg-wa" href="${esc("https://wa.me/?text=" + encodeURIComponent(text))}" target="_blank" rel="noopener">${ICON.wa}WhatsApp</a>
+    <a class="btn sm ghost msg-tg" href="${esc("https://t.me/share/url?url=" + encodeURIComponent(url) + "&text=" + encodeURIComponent(text.replace(url, "").trim()))}" target="_blank" rel="noopener">${ICON.tg}Telegram</a>
+    ${maxBtn("", text, "")}
+    <a class="btn sm ghost msg-vk" href="${esc("https://vk.com/share.php?url=" + encodeURIComponent(url))}" target="_blank" rel="noopener"><b class="vk-ic" aria-hidden="true">VK</b>ВКонтакте</a></div>`;
+function vShare() {
+  const url = clientLink(), txt = shareText();
+  return `${header("", "Ссылка для клиентов", "settings")}
+  <div class="card stack">
+    <div class="linkbox" style="user-select:all">${esc(url)}</div>
+    <div class="btns"><button class="btn sm ghost" data-act="copy" data-v="${esc(url)}">Копировать</button><button class="btn sm" data-act="share-native" data-v="${esc(url)}">Поделиться</button></div>
+    ${shareBtns(url, txt)}
+  </div>
+  <div class="card row" style="gap:14px;align-items:center">
+    <div class="qr-box">${qrSvg(url)}</div>
+    <div class="stack" style="gap:6px;flex:1"><b>QR-код для салона</b><span class="tiny muted">На кассу, зеркало, визитки. Клиент наводит камеру, и открывается запись.</span>
+      <button class="btn sm ghost" data-act="qr-poster" ${S.saving ? "disabled" : ""}>${S.saving ? "Готовим…" : "Скачать для печати"}</button></div>
+  </div>
+  <div class="card stack"><b class="small">Готовый текст для соцсетей и рассылки</b>
+    <textarea id="shareTxt" rows="3" maxlength="400" aria-label="Текст со ссылкой">${esc(txt)}</textarea>
+    <button class="btn sm ghost" data-act="share-copytxt">Копировать текст</button></div>
+  ${SET.artists.length > 1 ? `<div class="card stack" style="gap:10px"><b class="small">Личные ссылки мастеров</b><span class="tiny muted" style="margin-top:-6px">Клиент сразу попадает в запись к этому мастеру. Мастер может отправить её своим клиентам.</span>
+    ${SET.artists.map(a => { const u = clientLink(a.id); return `<div class="row" style="gap:10px">${avatar(a.id, a.name, 36)}<b style="flex:1;min-width:0">${esc(a.name)}</b>
+      <button class="btn sm ghost mlink" data-act="copy" data-v="${esc(u)}">Копировать</button>
+      <button class="btn sm ghost mlink" data-act="share-native" data-v="${esc(u)}" data-t="${esc("Запись к мастеру " + bareName(a.name) + " в «" + SET.name + "»: " + u)}">Отправить</button></div>`; }).join("")}</div>` : ""}`;
+}
+// printable A5 poster (1240×1748 px at 150 dpi): logo, name, address, QR, «Записаться онлайн»
+async function qrPoster() {
+  await loadQr();
+  const W = 1240, H = 1748, cv = document.createElement("canvas"); cv.width = W; cv.height = H; const g = cv.getContext("2d");
+  const grd = g.createLinearGradient(0, 0, 0, H); grd.addColorStop(0, "#FBF7F4"); grd.addColorStop(1, "#F4E6EB"); g.fillStyle = grd; g.fillRect(0, 0, W, H);
+  g.textAlign = "center"; g.fillStyle = "#1F1A1C";
+  let logoIm = null;
+  if (SET.logo) { try { logoIm = await new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = SET.logo; }); } catch (e) {} }
+  const contentH = (logoIm ? 280 : 0) + 130 + (SET.area ? 70 : 0) + 20 + 720 + 190;
+  let y = Math.max(90, Math.round((H - contentH) / 2) - 40);
+  if (logoIm) { try { const im = logoIm, sz = 220, r = Math.min(sz / im.width, sz / im.height);
+    g.drawImage(im, (W - im.width * r) / 2, y + (sz - im.height * r) / 2, im.width * r, im.height * r); y += sz + 60; } catch (e) { y += 20; } }
+  const fit = (t, size, weight, fam, maxW) => { let f = size; do { g.font = `${weight} ${f}px ${fam}`; f -= 4; } while (g.measureText(t).width > maxW && f > 30); };
+  g.fillStyle = "#1F1A1C"; fit(SET.name || "Салон", 92, 600, "Lora, Georgia, serif", W - 160); g.fillText(SET.name || "Салон", W / 2, y + 70); y += 130;
+  if (SET.area) { g.fillStyle = "#5E5357"; fit(SET.area, 40, 500, "Manrope, Arial, sans-serif", W - 160); g.fillText(SET.area, W / 2, y); y += 70; }
+  const m = qrMatrix(clientLink()), n = m.length, box = 720, cell = Math.floor((box - 80) / n), qs = cell * n, bx = (W - box) / 2, by = y + 20;
+  g.fillStyle = "#fff"; g.shadowColor = "rgba(138,31,75,.18)"; g.shadowBlur = 40; g.beginPath(); if (g.roundRect) g.roundRect(bx, by, box, box, 48); else g.rect(bx, by, box, box); g.fill(); g.shadowBlur = 0;
+  g.fillStyle = "#1F1A1C"; const ox = (W - qs) / 2, oy = by + (box - qs) / 2;
+  m.forEach((row, r) => row.forEach((on, c) => { if (on) g.fillRect(ox + c * cell, oy + r * cell, cell, cell); }));
+  y = by + box + 120; g.fillStyle = "#8A1F4B"; g.font = "700 64px Manrope, Arial, sans-serif"; g.fillText("Записаться онлайн", W / 2, y);
+  g.fillStyle = "#5E5357"; g.font = "500 38px Manrope, Arial, sans-serif"; g.fillText("Наведите камеру телефона на код", W / 2, y + 70);
+  const blob = await new Promise(ok => cv.toBlob(ok, "image/png")), name = "QR-" + ((SET.name || "salon").replace(/[\\/:*?"<>|]+/g, " ").trim()) + ".png";
+  window.__lastPoster = blob;
+  let file = null; try { file = new File([blob], name, { type: "image/png" }); } catch (e) {}
+  if (file && navigator.canShare && navigator.canShare({ files: [file] }) && /Android|iPhone|iPad/i.test(navigator.userAgent)) { try { await navigator.share({ files: [file], title: name }); return "shared"; } catch (e) { if (e && e.name === "AbortError") return "cancel"; } }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+  return "saved";
+}
 /* ---------- reschedule a booking (new date / time) ---------- */
 function vResched() {
   const R = S.rs, b = R && findBooking(R.id);
@@ -2022,6 +2096,7 @@ function vSettings() {
   const order = [1, 2, 3, 4, 5, 6, 0];
   return `<h1 class="h1" style="font-size:26px">Настройки салона</h1>
   ${isAdmin() ? `<button class="card row sub-banner" data-act="go" data-v="salons"><span><b>Мои салоны и оплаты</b><br><span class="tiny muted">${SALONS.length + 1} ${plural(SALONS.length + 1, ["салон", "салона", "салонов"])}${SALONS.filter(m => m.payClaim).length ? " · проверить оплат: " + SALONS.filter(m => m.payClaim).length : ""}</span></span><b>›</b></button>` : ""}
+  ${ROLE === "owner" ? `<button class="card row sub-banner" data-act="go" data-v="share"><span><b>Ссылка для клиентов</b><br><span class="tiny muted">Поделиться, QR-код, ссылки мастеров</span></span><b>›</b></button>` : ""}
   <button class="card row sub-banner neutral" data-act="go" data-v="notif"><span><b>Уведомления</b><br><span class="tiny muted">${lsGet(lsk("nb-push-on"), false) ? "Включены на этом телефоне" : "Новые записи со звуком"}</span></span><b>›</b></button>
   ${isRealOwner() ? `<button class="card row sub-banner neutral" data-act="go" data-v="admins"><span><b>Администраторы</b><br><span class="tiny muted">${ADMINS.length ? ADMINS.length + " " + plural(ADMINS.length, ["администратор", "администратора", "администраторов"]) : "Дать права владельца другим"}</span></span><b>›</b></button>` : ""}
   <button class="card row sub-banner neutral" data-act="go" data-v="tpl"><span><b>Тексты сообщений</b><br><span class="tiny muted">Подтверждение, отмена — для WhatsApp, Telegram и SMS</span></span><b>›</b></button>
@@ -2246,7 +2321,7 @@ function vReportMaster(mine) {
 
 function ownerTabs() {
   const n = PENDING.length + NEWB.filter(b => b.status === "confirmed" && (b.created || 0) > inboxSeen).length;
-  const t = (v, ic, lab) => `<button class="tab" data-act="go" data-v="${v}" ${S.view === v || (v === "report" && S.view === "reportMaster") || (v === "journal" && (S.view === "cal" || S.view === "break")) || (v === "clients" && (S.view === "client" || S.view === "clientNew" || S.view === "clientImport")) ? 'aria-current="page"' : ""}>${ic}${lab}${v === "inbox" && n ? `<span class="badge">${n}</span>` : ""}</button>`;
+  const t = (v, ic, lab) => `<button class="tab" data-act="go" data-v="${v}" ${S.view === v || (v === "report" && S.view === "reportMaster") || (v === "journal" && (S.view === "cal" || S.view === "break")) || (v === "settings" && ["share", "tpl", "notif", "admins"].includes(S.view)) || (v === "clients" && (S.view === "client" || S.view === "clientNew" || S.view === "clientImport")) ? 'aria-current="page"' : ""}>${ic}${lab}${v === "inbox" && n ? `<span class="badge">${n}</span>` : ""}</button>`;
   return `<nav class="tabs" aria-label="Меню салона">${t("journal", ICON.cal, "Журнал")}${t("inbox", ICON.bell, "Новые")}${t("clients", ICON.users, "Клиенты")}${t("report", ICON.chart, ROLE === "master" ? "Заработок" : "Отчёт")}${t("works", ICON.grid, "Работы")}${t("settings", ICON.gear, ROLE === "master" ? "Аккаунт" : "Настройки")}</nav>`;
 }
 function saveBar() {
@@ -2356,6 +2431,7 @@ function render(keepScroll) {
         case "clientNew": html = vClientNew(); break;
         case "clientImport": html = ROLE === "owner" ? vClientImport() : vClients(); break;
         case "tpl": html = ROLE === "owner" ? vTpl() : vJournal(); break;
+        case "share": html = ROLE === "owner" ? vShare() : vJournal(); break;
         case "resched": html = S.rs ? vResched() : vJournal(); break;
         case "break": html = S.brk ? vBreak() : vJournal(); break;
         case "cal": html = S.cal ? vCal() : vJournal(); break;
@@ -2404,7 +2480,7 @@ document.addEventListener("click", async e => {
       if (v === "details" && S.time == null) return;
       if (v === "settings" || S.view === "settings") { if (S.dirty && v !== "settings") { toast("Сначала сохраните или отмените изменения"); return; } S.draft = null; S.dirty = false; S.draftErr = ""; }
       go(v); break;
-    case "cat": S.cat = v; if (S.view !== "services") { S.sel = []; S.artist = "any"; S.date = null; S.time = null; S.tried = false; } go("services"); break;
+    case "cat": S.cat = v; if (S.view !== "services") { S.sel = []; S.artist = preArtist() || "any"; S.date = null; S.time = null; S.tried = false; } go("services"); break;
     case "tab-cat": S.cat = v; render(true); break;
     case "w-pick": pickWorkPhoto(); break;
     case "reviews": S.revMaster = v; go("reviews"); break;
@@ -2547,6 +2623,14 @@ document.addEventListener("click", async e => {
     case "ac-month": salonAdminUpdate("month"); break;
     case "ac-free": salonAdminUpdate("free"); break;
     case "ac-pause": salonAdminUpdate("pause"); break;
+    case "share-native": { const url = v, text = el.dataset.t || (url === clientLink() ? shareText() : url);
+      if (navigator.share) { try { await navigator.share({ title: SET.name || "Онлайн-запись", text: text.replace(url, "").trim() || undefined, url }); } catch (err) {} break; }
+      try { await navigator.clipboard.writeText(text); toast("Скопировано — вставьте в нужный чат"); } catch (err) { toast(copyFallback(text) ? "Скопировано — вставьте в нужный чат" : "Не удалось скопировать"); } break; }
+    case "share-copytxt": { const e = document.getElementById("shareTxt"), t = e ? e.value : shareText(); S.shareTxt = t;
+      try { await navigator.clipboard.writeText(t); toast("Текст скопирован"); } catch (err) { toast(copyFallback(t) ? "Текст скопирован" : "Не удалось скопировать"); } break; }
+    case "qr-poster": if (!S.saving) { S.saving = true; render(true);
+      try { const r = await qrPoster(); if (r === "saved") toast("QR-плакат сохранён в «Загрузки»"); } catch (err) { toast(err && err.message ? err.message : "Не удалось сделать картинку"); }
+      S.saving = false; render(true); } break;
     case "copy": try { await navigator.clipboard.writeText(v); toast("Ссылка скопирована"); } catch (err) { toast("Не удалось скопировать — выделите ссылку и скопируйте"); } break;
     case "bi-qr": pickImage(async f => { try { const img = await loadImg(f); S.bill.qr = toQr(img); render(true); } catch (err) { toast("Не удалось открыть картинку"); } }); break;
     case "bi-save": saveBilling(); break;
@@ -2662,6 +2746,7 @@ document.addEventListener("click", e => {
   const k = el.dataset.remind, c = clientList().find(x => x.key === k); if (!c) return;
   saveClientCard(k, { name: c.name, phone: c.phone || "", remindedAt: Date.now() }).catch(() => {});
 }, true);
+document.addEventListener("input", e => { if (e.target && e.target.id === "shareTxt") S.shareTxt = e.target.value; });
 document.addEventListener("change", async e => {
   if (e.target.dataset && e.target.dataset.rebook && ROLE === "owner") { try { await updateDoc(settingsRef, { rebookDays: Number(e.target.value) }); toast("Сохранено"); } catch (err) { toast(errText(err)); } return; }
   if (e.target.dataset && e.target.dataset.impMaster != null && S.imp && S.imp.map) { S.imp.map[e.target.dataset.impMaster] = e.target.value; render(true); return; }
