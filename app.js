@@ -11,7 +11,7 @@ import { firebaseConfig } from "./config.js";
 
 /* ================= constants & helpers ================= */
 const STEP = 30;
-const DAYS_AHEAD = 21;
+const daysAhead = () => Math.min(366, Math.max(7, Number(SET && SET.bookAhead) || 62));   // how far ahead clients can book (owner setting, default 2 months)
 const DOW = ["Вс","Пн","Вт","Ср","Чт","Пт","Сб"];
 const DOWL = ["Воскресенье","Понедельник","Вторник","Среда","Четверг","Пятница","Суббота"];
 const MONG = ["января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря"];
@@ -119,6 +119,7 @@ function normalize(d) {
   if (typeof out.close !== "number") out.close = def.close;
   if (!(out.pediChairs >= 1)) out.pediChairs = 1;
   if (!(out.leadMin >= 0)) out.leadMin = 120;
+  if (!(out.bookAhead >= 7)) out.bookAhead = 62;
   if (out.autoConfirm !== false) out.autoConfirm = true;
   return out;
 }
@@ -245,7 +246,7 @@ const selTotal = (aid = S.artist) => aid && aid !== "any" ? sumFor(S.sel, aid) :
 const selFrom = () => (!S.artist || S.artist === "any") && S.sel.some(id => hasMasterPrices(svcById(id) || {}));
 function firstOpenDay() {
   let k = todayKey();
-  for (let i = 0; i < DAYS_AHEAD; i++) { if (slotsFor(k, S.artist, selDur() || 15).length) return k; k = addDays(k, 1); }
+  for (let i = 0; i < daysAhead(); i++) { if (slotsFor(k, S.artist, selDur() || 15).length) return k; k = addDays(k, 1); }
   return todayKey();
 }
 function hoursText() {
@@ -1371,7 +1372,7 @@ function vArtist() {
   return `${header("Шаг 2 из 4", "Выберите мастера", "services")}
   <div class="list">${opts.map(o => {
     let next = "Нет свободных окон на 3 недели"; let k = todayKey();
-    for (let i = 0; i < DAYS_AHEAD; i++) { if (slotsFor(k, o.id, dur).length) { next = "Ближайшее окно: " + (i === 0 ? "сегодня" : i === 1 ? "завтра" : shortDate(k)); break; } k = addDays(k, 1); }
+    for (let i = 0; i < daysAhead(); i++) { if (slotsFor(k, o.id, dur).length) { next = "Ближайшее окно: " + (i === 0 ? "сегодня" : i === 1 ? "завтра" : shortDate(k)); break; } k = addDays(k, 1); }
     const on = S.artist === o.id;
     return `<button class="opt" data-act="artist" data-v="${esc(o.id)}" aria-pressed="${on}">
       ${o.id === "any" ? `<div class="thumb avatar">✱</div>` : avatar(o.id, o.name)}
@@ -1386,8 +1387,9 @@ function vTime() {
   const dur = selDur();
   if (!S.date) S.date = firstOpenDay();
   let days = "", k = todayKey();
-  for (let i = 0; i < DAYS_AHEAD; i++) {
+  for (let i = 0; i < daysAhead(); i++) {
     const d = dateOf(k), closed = isClosed(k);
+    if (i === 0 || d.getDate() === 1) days += `<span class="day-mon" aria-hidden="true">${MON_N[d.getMonth()]}</span>`;
     days += `<button class="day" data-act="date" data-v="${k}" aria-pressed="${k === S.date}" ${closed ? "disabled" : ""} aria-label="${longDate(k)}${closed ? ", выходной" : ""}"><small>${i === 0 ? "Сегодня" : DOW[d.getDay()]}</small><b>${d.getDate()}</b></button>`;
     k = addDays(k, 1);
   }
@@ -2130,6 +2132,9 @@ function vSettings() {
       <label class="field" for="dOpen">Открытие<input id="dOpen" data-d="open" type="time" step="1800" value="${hm(D.open)}"></label>
       <label class="field" for="dClose">Закрытие<input id="dClose" data-d="close" type="time" step="1800" value="${hm(D.close)}"></label>
     </div>
+    <label class="field" for="dAhead">Онлайн-запись открыта вперёд на
+      <select id="dAhead" data-d="bookAhead">${[[14, "2 недели"], [21, "3 недели"], [31, "1 месяц"], [62, "2 месяца"], [92, "3 месяца"], [183, "полгода"], [366, "год"]].map(([n, l]) => `<option value="${n}" ${Number(D.bookAhead || 62) === n ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+    <span class="tiny muted" style="margin-top:-6px">Сколько дней вперёд клиенты видят в онлайн-записи. Мастер и владелец могут записывать на любую дату.</span>
     <label class="field" for="dLead">Онлайн-запись — не позже чем за
       <select id="dLead" data-d="leadMin">${[[30, "30 минут"], [60, "1 час"], [120, "2 часа"], [180, "3 часа"], [240, "4 часа"], [360, "6 часов"], [720, "12 часов"], [1440, "1 день"]].map(([m, l]) => `<option value="${m}" ${Number(D.leadMin ?? 120) === m ? "selected" : ""}>${l} до визита</option>`).join("")}</select></label>
     <span class="tiny muted" style="margin-top:-6px">Клиенты не видят время, до которого осталось меньше. Мастер и владелец могут записать клиента вручную на любое свободное время.</span>
@@ -2726,6 +2731,7 @@ document.addEventListener("input", e => {
     if (p[0] === "name" || p[0] === "area" || p[0] === "phone" || p[0] === "telegram" || p[0] === "max") D[p[0]] = t.value;
     else if (p[0] === "open" || p[0] === "close") { const m = parseHM(t.value); if (m != null) D[p[0]] = m; }
     else if (p[0] === "leadMin") D.leadMin = parseInt(t.value, 10) || 0;
+    else if (p[0] === "bookAhead") D.bookAhead = parseInt(t.value, 10) || 62;
     else if (p[0] === "pediChairs") { const n = parseInt(t.value, 10); D.pediChairs = isNaN(n) ? 0 : n; }
     else if (p[0] === "artist") D.artists[+p[1]].name = t.value;
     else if (p[0] === "artistEmail") D.artists[+p[1]].email = t.value;

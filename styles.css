@@ -306,3 +306,4 @@ textarea{font:inherit;font-size:16px;border:1px solid var(--line2);border-radius
 .vk-ic{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:5px;background:#0077FF;color:#fff;font-size:9px;font-weight:800}
 .msgbtns .msg-vk{grid-column:auto}
 .btn.mlink{width:auto;flex:0 0 auto;padding:0 12px}
+.day-mon{flex-shrink:0;writing-mode:vertical-rl;transform:rotate(180deg);font-size:11px;font-weight:700;color:var(--accent);align-self:center;padding:0 2px;letter-spacing:.02em}
