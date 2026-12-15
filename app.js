@@ -2452,7 +2452,15 @@ function render(keepScroll) {
     }
   }
   const y = window.scrollY;
+  // keep sideways-scrolling rows (dates, chips) where the person left them, so a tap doesn't jump back to the start
+  const HS = ".days, .chips, .seg";
+  const hs = [...main.querySelectorAll(HS)].map(e => e.scrollLeft);
   main.innerHTML = html; bar.innerHTML = b;
+  main.querySelectorAll(HS).forEach((e, i) => { if (hs[i]) e.scrollLeft = hs[i]; });
+  // the chosen day must always be visible in the date row
+  main.querySelectorAll(".days").forEach(row => { const on = row.querySelector('.day[aria-pressed="true"]'); if (!on) return;
+    const l = on.offsetLeft - row.offsetLeft, r = l + on.offsetWidth;
+    if (l < row.scrollLeft || r > row.scrollLeft + row.clientWidth) row.scrollLeft = Math.max(0, l - (row.clientWidth - on.offsetWidth) / 2); });
   overlay.innerHTML = (S.mode === "owner" && S.sheet && SET && USER) ? sheet() : "";
   main.style.paddingBottom = (bar.offsetHeight + 24) + "px";
   window.scrollTo(0, keepScroll ? y : 0);
