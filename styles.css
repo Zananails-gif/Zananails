@@ -307,3 +307,11 @@ textarea{font:inherit;font-size:16px;border:1px solid var(--line2);border-radius
 .msgbtns .msg-vk{grid-column:auto}
 .btn.mlink{width:auto;flex:0 0 auto;padding:0 12px}
 .day-mon{flex-shrink:0;writing-mode:vertical-rl;transform:rotate(180deg);font-size:11px;font-weight:700;color:var(--accent);align-self:center;padding:0 2px;letter-spacing:.02em}
+/* 152-ФЗ */
+.consent-row{display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.45;padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--surface);cursor:pointer}
+.consent-row input{width:22px;height:22px;flex-shrink:0;margin:1px 0 0;accent-color:var(--accent)}
+.consent-row.bad{border-color:var(--bad)}
+.consent-row .linkbtn{padding:0;display:inline;text-align:left;font-size:inherit}
+.legal{font-size:14px;line-height:1.55}.legal p{margin:0}
+.consent-row .linkbtn,.legal-inline .linkbtn{display:inline;min-height:0;padding:0;font-size:inherit;text-align:left;text-decoration:underline;text-underline-offset:2px}
+.pd-err{color:var(--bad);font-weight:600;font-size:13px}

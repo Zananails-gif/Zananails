@@ -1338,12 +1338,51 @@ function vHome() {
     <h2 class="h2">Наши мастера</h2>
     <div class="list">${SET.artists.map(a => `<div class="row">${avatar(a.id, a.name, 44)}<div style="flex:1;min-width:0"><b>${esc(a.name)}</b>${revOf(a.id).length ? `<button class="linkbtn revlink" data-act="reviews" data-v="${esc(a.id)}">${revLine(a.id)} ›</button>` : ""}<div class="tiny muted">${worksOf(a.id) ? worksOf(a.id) + " " + plural(worksOf(a.id), ["работа", "работы", "работ"]) + " в галерее" : "Мастер ногтевого сервиса"}</div></div>${worksOf(a.id) ? `<button class="linkbtn" data-act="gallery-master" data-v="${esc(a.id)}">Работы ›</button>` : ""}</div>`).join("")}</div>
   </section>
+  ${pdLinks()}
   <a class="linkbtn" href="#owner" style="align-self:center;text-decoration:none">Вход для владельца салона</a>`;
 }
 function barHome() {
   const first = (CATS.find(c => SET.services.some(s => s.cat === c.id)) || CATS[0]).id;
   return `<div class="wrap" style="padding-block:10px;background:var(--bg)"><button class="btn" data-act="cat" data-v="${esc(first)}">Записаться онлайн</button></div>`;
 }
+
+/* ================= 152-ФЗ: политика обработки ПДн и отдельное согласие клиента ================= */
+const PD_VER = "v1";
+function pdOperator() {
+  const nm = (SET.opName || "").trim() || SET.name || "Салон";
+  return { name: nm, inn: (SET.opInn || "").trim(), addr: (SET.area || "").trim(), phone: (SET.phone || "").trim(), email: (SET.opEmail || "").trim(), salon: SET.name || "Салон" };
+}
+const pdContacts = o => [o.phone ? "телефон " + o.phone : "", o.email ? "e-mail " + o.email : ""].filter(Boolean).join(", ") || "контакты, указанные на странице онлайн-записи";
+const pdOpLine = o => esc(o.name) + (o.inn ? ", ИНН " + esc(o.inn) : "") + (o.addr ? ", адрес: " + esc(o.addr) : "");
+function vConsent() {
+  const o = pdOperator();
+  return `${header("", "Согласие на обработку персональных данных", S.pdBack || "home")}
+  <article class="card stack legal">
+    <p>Я, субъект персональных данных, свободно, своей волей и в своём интересе даю согласие оператору — <b>${pdOpLine(o)}</b> (салон «${esc(o.salon)}», далее — Оператор) на обработку моих персональных данных на следующих условиях.</p>
+    <p><b>1. Цели обработки:</b> запись на услуги салона; подтверждение, перенос и отмена записи; напоминание о визите; связь со мной по вопросам оказания услуг; ведение истории посещений.</p>
+    <p><b>2. Перечень данных:</b> имя, фамилия (если указана), номер телефона, комментарий к записи, сведения о записях и оказанных услугах (дата, время, услуги, мастер, стоимость).</p>
+    <p><b>3. Действия с данными:</b> сбор, запись, систематизация, накопление, хранение, уточнение (обновление, изменение), извлечение, использование, блокирование, удаление, уничтожение. Обработка ведётся с использованием средств автоматизации и без них. Данные не распространяются неограниченному кругу лиц.</p>
+    <p><b>4. Срок действия:</b> согласие действует до достижения целей обработки, но не более 3 (трёх) лет с даты последней записи, либо до его отзыва.</p>
+    <p><b>5. Отзыв согласия:</b> я могу отозвать согласие, направив Оператору обращение (${esc(pdContacts(o))}). После отзыва Оператор прекращает обработку и уничтожает данные в срок не более 30 дней, если иное не предусмотрено законом.</p>
+    <p class="tiny muted">Согласие даётся при онлайн-записи отметкой в отдельном поле «Я даю согласие на обработку персональных данных». Версия ${PD_VER}.</p>
+  </article>`;
+}
+function vPrivacy() {
+  const o = pdOperator();
+  return `${header("", "Политика обработки персональных данных", S.pdBack || "home")}
+  <article class="card stack legal">
+    <p><b>1. Общие положения.</b> Политика определяет порядок обработки и защиты персональных данных клиентов салона «${esc(o.salon)}» в соответствии с Федеральным законом от 27.07.2006 № 152-ФЗ «О персональных данных». Оператор: <b>${pdOpLine(o)}</b>. Контакты для обращений: ${esc(pdContacts(o))}.</p>
+    <p><b>2. Какие данные обрабатываются:</b> имя, фамилия (по желанию), номер телефона, комментарий к записи, история записей (дата, время, услуги, мастер, стоимость), отзывы, которые клиент публикует сам.</p>
+    <p><b>3. Цели:</b> запись на услуги, подтверждение, перенос и отмена записи, напоминания о визите, связь с клиентом, учёт оказанных услуг, улучшение качества обслуживания.</p>
+    <p><b>4. Правовое основание:</b> согласие субъекта персональных данных (ст. 6 и 9 152-ФЗ), которое даётся отдельной отметкой при онлайн-записи, а также исполнение договора оказания услуг.</p>
+    <p><b>5. Порядок и сроки.</b> Данные хранятся не дольше, чем этого требуют цели обработки, но не более 3 лет с даты последней записи, после чего уничтожаются. Данные не передаются третьим лицам, кроме случаев, предусмотренных законом. Сообщения клиенту отправляются только по поводу его записи.</p>
+    <p><b>6. Защита данных.</b> Доступ к данным имеют только владелец салона, администраторы и мастера по персональным учётным записям с паролем. Передача данных защищена шифрованием (HTTPS). Ведётся резервное копирование.</p>
+    <p><b>7. Права клиента:</b> получить сведения об обработке своих данных, потребовать их уточнения, блокирования или уничтожения, отозвать согласие, обжаловать действия Оператора в Роскомнадзоре или в суде. Обращения направляются Оператору (${esc(pdContacts(o))}); ответ — в течение 10 рабочих дней.</p>
+    <p><b>8. Изменения.</b> Оператор может обновлять Политику; актуальная редакция всегда доступна по ссылке на странице онлайн-записи.</p>
+    <p class="tiny muted">Редакция ${PD_VER}.</p>
+  </article>`;
+}
+const pdLinks = () => `<p class="tiny muted legal-inline" style="text-align:center;margin:0;line-height:1.8"><button class="linkbtn tiny" data-act="pd-open" data-v="privacy">Политика обработки персональных данных</button> · <button class="linkbtn tiny" data-act="pd-open" data-v="consent">Согласие на обработку ПДн</button></p>`;
 
 function vServices() {
   const cats = CATS.filter(c => SET.services.some(s => s.cat === c.id));
@@ -1436,7 +1475,11 @@ function vDetails() {
       <input id="fPhone" name="phone" type="tel" autocomplete="tel" maxlength="25" value="${esc(f.phone)}" placeholder="+7 900 000-00-00"></label>
     <p class="tiny muted" style="margin-top:-6px">С кодом страны — на этот номер салон пришлёт подтверждение в WhatsApp.</p>
     <label class="field" for="fNote">Комментарий для мастера (необязательно)
-      <input id="fNote" name="note" maxlength="250" value="${esc(f.note)}" placeholder="Идея дизайна, аллергии…"></label>
+      <input id="fNote" name="note" maxlength="250" value="${esc(f.note)}" placeholder="Идея дизайна, пожелания…"></label>
+    <label class="consent-row${S.tried && !f.agree ? " bad" : ""}" for="fAgree"><input type="checkbox" id="fAgree" ${f.agree ? "checked" : ""}>
+      <span>Я даю <button type="button" class="linkbtn" data-act="pd-open" data-v="consent">согласие на обработку персональных данных</button></span></label>
+    ${S.tried && !f.agree ? '<span class="pd-err" role="alert" style="margin-top:-6px">Без согласия на обработку данных записаться онлайн нельзя</span>' : ""}
+    <p class="tiny muted legal-inline" style="margin-top:-6px">Как салон хранит и защищает данные — в <button type="button" class="linkbtn tiny" data-act="pd-open" data-v="privacy">Политике обработки персональных данных</button>.</p>
   </form>`;
 }
 const barDetails = () => `<div class="cta wrap" style="flex-direction:column;align-items:stretch;gap:6px"><button class="btn" data-act="book" ${S.saving ? "disabled" : ""}>${S.saving ? "Сохраняем…" : "Записаться"}</button><span class="tiny muted" style="text-align:center">Бесплатная отмена не позднее чем за 24 часа</span></div>`;
@@ -2123,6 +2166,10 @@ function vSettings() {
     <label class="field" for="dArea">Город и адрес<input id="dArea" data-d="area" maxlength="120" value="${esc(D.area)}"></label>
     <label class="field" for="dPhone">Телефон салона (с кодом страны, для звонков и WhatsApp)<input id="dPhone" data-d="phone" type="tel" maxlength="25" value="${esc(D.phone)}" placeholder="+7 900 000-00-00"></label>
     <label class="field" for="dTg">Telegram салона (необязательно)<input id="dTg" data-d="telegram" maxlength="40" autocomplete="off" value="${esc(D.telegram || "")}" placeholder="@zananails"></label>
+    <label class="field" for="dOpName">Оператор персональных данных (для документов 152-ФЗ)<input id="dOpName" data-d="opName" maxlength="120" autocomplete="off" value="${esc(D.opName || "")}" placeholder="ИП Иванова Анна Сергеевна / самозанятая …"></label>
+    <div class="grid2"><label class="field" for="dOpInn">ИНН<input id="dOpInn" data-d="opInn" maxlength="12" inputmode="numeric" autocomplete="off" value="${esc(D.opInn || "")}" placeholder="12 цифр"></label>
+      <label class="field" for="dOpEmail">E-mail для обращений<input id="dOpEmail" data-d="opEmail" maxlength="80" inputmode="email" autocomplete="off" value="${esc(D.opEmail || "")}" placeholder="salon@mail.ru"></label></div>
+    <p class="tiny muted legal-inline" style="margin-top:-6px">Эти данные попадают в <button type="button" class="linkbtn tiny" data-act="pd-open" data-v="privacy">Политику</button> и <button type="button" class="linkbtn tiny" data-act="pd-open" data-v="consent">Согласие</button>, которые видят клиенты. Уведомление о начале обработки ПДн владелец подаёт сам на pd.rkn.gov.ru.</p>
     <label class="field" for="dMax">MAX салона — ссылка на профиль (необязательно)<input id="dMax" data-d="max" maxlength="120" autocomplete="off" inputmode="url" value="${esc(D.max || "")}" placeholder="https://max.ru/u/…"></label>
     <p class="tiny muted">Ссылку возьмите в MAX: Профиль → «Поделиться» → «Скопировать ссылку». Клиенты смогут одним нажатием отправить вам свою запись в WhatsApp (на телефон салона), Telegram (на этот ник) или MAX.</p>
   </div>
@@ -2407,6 +2454,8 @@ function render(keepScroll) {
       case "details": html = vDetails(); b = barDetails(); break;
       case "bookings": html = vBookings(); b = clientTabs(); break;
       case "gallery": html = vGallery(); b = barGallery(); break;
+      case "consent": html = vConsent(); break;
+      case "privacy": html = vPrivacy(); break;
       case "photo": html = vPhoto(); b = barPhoto(); break;
       case "reviews": html = vReviews(); b = barReviews(); break;
       case "review": html = vReviewForm(); b = MY[S.revBooking] ? barReviewForm() : clientTabs(); break;
@@ -2437,6 +2486,8 @@ function render(keepScroll) {
         case "clientImport": html = ROLE === "owner" ? vClientImport() : vClients(); break;
         case "tpl": html = ROLE === "owner" ? vTpl() : vJournal(); break;
         case "share": html = ROLE === "owner" ? vShare() : vJournal(); break;
+        case "consent": html = vConsent(); break;
+        case "privacy": html = vPrivacy(); break;
         case "resched": html = S.rs ? vResched() : vJournal(); break;
         case "break": html = S.brk ? vBreak() : vJournal(); break;
         case "cal": html = S.cal ? vCal() : vJournal(); break;
@@ -2644,6 +2695,7 @@ document.addEventListener("click", async e => {
     case "qr-poster": if (!S.saving) { S.saving = true; render(true);
       try { const r = await qrPoster(); if (r === "saved") toast("QR-плакат сохранён в «Загрузки»"); } catch (err) { toast(err && err.message ? err.message : "Не удалось сделать картинку"); }
       S.saving = false; render(true); } break;
+    case "pd-open": S.pdBack = S.mode === "client" ? (["consent", "privacy"].includes(S.view) ? S.pdBack : (S.view || "home")) : "settings"; go(v); break;
     case "copy": try { await navigator.clipboard.writeText(v); toast("Ссылка скопирована"); } catch (err) { toast("Не удалось скопировать — выделите ссылку и скопируйте"); } break;
     case "bi-qr": pickImage(async f => { try { const img = await loadImg(f); S.bill.qr = toQr(img); render(true); } catch (err) { toast("Не удалось открыть картинку"); } }); break;
     case "bi-save": saveBilling(); break;
@@ -2712,6 +2764,7 @@ document.addEventListener("input", e => {
   else if (S.cn && ["cnName", "cnSurname", "cnPhone", "cnNote"].includes(t.id)) S.cn[{ cnName: "name", cnSurname: "surname", cnPhone: "phone", cnNote: "note" }[t.id]] = t.value;
   else if (t.id === "fPhone") { S.form.phone = t.value; lsSet("nb-form", S.form); }
   else if (t.id === "fNote") S.form.note = t.value;
+  else if (t.id === "fAgree") S.form.agree = t.checked;
   else if (t.id === "revText" && S.revDraft) S.revDraft.text = t.value;
   else if (t.id === "tplText" && S.tplDraft) { S.tplDraft[S.tplTab || "ok"] = t.value; const pv = document.getElementById("tplPreview");
     if (pv) pv.textContent = fillTpl(t.value, { name: "Мария", date: addDays(todayKey(), 2), start: 780, serviceNames: [(SET.services[0] || {}).name || "Маникюр"], artist: (SET.artists[0] || {}).id, phone: "+7 900 555-66-77" }); }
@@ -2736,7 +2789,7 @@ document.addEventListener("input", e => {
   else if (t.id === "wTitle" && S.workDraft) S.workDraft.title = t.value;
   else if (t.dataset.d && S.draft) {
     const D = S.draft, p = t.dataset.d.split(":");
-    if (p[0] === "name" || p[0] === "area" || p[0] === "phone" || p[0] === "telegram" || p[0] === "max") D[p[0]] = t.value;
+    if (["name", "area", "phone", "telegram", "max", "opName", "opInn", "opEmail"].includes(p[0])) D[p[0]] = t.value;
     else if (p[0] === "open" || p[0] === "close") { const m = parseHM(t.value); if (m != null) D[p[0]] = m; }
     else if (p[0] === "leadMin") D.leadMin = parseInt(t.value, 10) || 0;
     else if (p[0] === "bookAhead") D.bookAhead = parseInt(t.value, 10) || 62;
@@ -2909,7 +2962,7 @@ async function saveBilling() {
 async function book() {
   const f = S.form;
   S.tried = true;
-  if (!f.name.trim() || f.phone.replace(/\D/g, "").length < 7) {
+  if (!f.name.trim() || f.phone.replace(/\D/g, "").length < 7 || !f.agree) {
     render(true);
     const bad = document.querySelector(".err"); if (bad) bad.scrollIntoView({ block: "center", behavior: "smooth" });
     return;
@@ -2926,7 +2979,8 @@ async function book() {
     date: S.date, start: S.time, dur, artist, anyArtist: S.artist === "any",
     services, serviceNames: services.map(x => svcById(x).name), total: Math.round(sumFor(services, artist)),
     name: fullName(f.name, f.surname), phone: f.phone.trim().slice(0, 25), note: f.note.trim().slice(0, 250),
-    status: SET.autoConfirm === false ? "pending" : "confirmed", created: now, updated: now, ...(chair ? { chair: true } : {})
+    status: SET.autoConfirm === false ? "pending" : "confirmed", created: now, updated: now, ...(chair ? { chair: true } : {}),
+    consent: PD_VER + " " + new Date(now).toISOString().slice(0, 16)   // proof of the separate consent (152-ФЗ)
   };
   S.saving = true; render(true);
   const save = async (claims = true) => {
@@ -2956,7 +3010,8 @@ async function book() {
       const taken = q.docs.some(d => { const x = d.data(); return d.id !== id && x.start < data.start + data.dur && data.start < x.start + x.dur && (x.artist === data.artist); });
       if (taken) throw Object.assign(new Error("taken"), { taken: true });
       data.status = SET.autoConfirm === false ? "pending" : "confirmed";
-      await trySave(false);   // time is free — save without the guard (e.g. database rules not updated yet)
+      // time is free — save without the guard (e.g. database rules not updated yet); last resort: older rules without the consent field
+      try { await trySave(false); } catch (e2) { if (!denied(e2)) throw e2; delete data.consent; data.status = SET.autoConfirm === false ? "pending" : "confirmed"; await trySave(false); }
     }
   } catch (err) {
     S.saving = false;
@@ -2968,7 +3023,7 @@ async function book() {
   pushEvent(id, "new", "client");
   if (pushSupported() && Notification.permission === "granted") clientRemind(id, false);
   S.lastBooked = data.status; S.bookTab = "upcoming";
-  Object.assign(S, { sel: [], artist: "any", date: null, time: null, tried: false, form: { name: f.name, surname: f.surname || "", phone: f.phone, note: "" } });
+  Object.assign(S, { sel: [], artist: "any", date: null, time: null, tried: false, form: { name: f.name, surname: f.surname || "", phone: f.phone, note: "", agree: !!f.agree } });
   S.view = "bookings"; S.armed = null; render(false);
 }
 async function cancelBooking(id) {
@@ -3001,6 +3056,9 @@ async function saveSettings() {
   const fail = msg => { S.draftErr = msg; refreshChrome(); };
   D.name = (D.name || "").trim(); D.area = (D.area || "").trim(); D.phone = (D.phone || "").trim(); D.telegram = tgUser(D.telegram);
   if ((D.max || "").trim() && !maxUrl(D.max)) return fail("Ссылка MAX должна начинаться с https://max.ru/"); D.max = maxUrl(D.max);
+  D.opName = (D.opName || "").trim().slice(0, 120); D.opInn = (D.opInn || "").replace(/\D/g, "").slice(0, 12); D.opEmail = (D.opEmail || "").trim().slice(0, 80);
+  if (D.opInn && !/^(\d{10}|\d{12})$/.test(D.opInn)) return fail("ИНН: 10 или 12 цифр");
+  if (D.opEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(D.opEmail)) return fail("Проверьте e-mail для обращений");
   D.artists = D.artists.map(a => ({ id: a.id, name: (a.name || "").trim(), email: (a.email || "").trim().toLowerCase() }));
   D.services = D.services.map(s => { const mp = {}; Object.keys(s.mp || {}).forEach(a => { const v = Math.round(Number(s.mp[a]) || 0); if (v > 0 && D.artists.some(x => x.id === a)) mp[a] = v; });
     return Object.assign({ id: s.id, cat: s.cat, name: (s.name || "").trim(), dur: Math.round((Number(s.dur) || 0) / 5) * 5, price: Math.round(Number(s.price) || 0) }, Object.keys(mp).length ? { mp } : {}); });
