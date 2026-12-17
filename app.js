@@ -210,6 +210,20 @@ function artistFree(aid, date, start, dur, ignoreId) {
 function freeArtists(date, start, dur) {
   return SET.artists.filter(a => artistFree(a.id, date, start, dur)).map(a => a.id);
 }
+/* ---- «График работы»: a master who works by schedule is bookable only on the days (and hours) she opened ---- */
+let SCHED = {}, SCHED_ON = {};
+const pad2 = n => String(n).padStart(2, "0");
+// working hours of a master on a date, or null (day off). Without a schedule: salon hours on the salon's working days.
+function workHours(aid, date) {
+  if (SCHED_ON[aid]) { const w = SCHED[aid] && SCHED[aid][date]; return w && w[1] > w[0] ? w : null; }
+  return isClosed(date) ? null : [SET.open, SET.close];
+}
+// staff may add a booking by hand outside the master's schedule (within salon hours)
+const staffHours = (aid, date) => workHours(aid, date) || (SCHED_ON[aid] ? [SET.open, SET.close] : null);
+const canTake = (aid, date, t, dur, staff, ignoreId) => { const w = staff ? staffHours(aid, date) : workHours(aid, date);
+  return !!w && t >= w[0] && t + dur <= w[1] && (staff || inWindow(aid, date)) && artistFree(aid, date, t, dur, ignoreId); };
+// is anyone (or this master) working that day — for the client's date row
+const dayOpen = (date, artist) => !!SET && (artist && artist !== "any" ? !!workHours(artist, date) : SET.artists.some(a => workHours(a.id, date)));
 // Pedicure uses the salon's shared pedicure chair(s): it is free only if fewer
 // pedicure bookings overlap that time than there are chairs, whichever master does them.
 const PEDI_CAT = "Педикюр";
@@ -219,7 +233,11 @@ function chairFree(date, start, dur, ignoreId) {
   return n < ((SET && SET.pediChairs) || 1);
 }
 function slotsFor(date, artist, dur, needChair = selNeedsChair(), staff = false, ignoreId) {
-  if (!SET || isClosed(date) || !dur) return [];
+  if (!SET || !dur) return [];
+  const arts = artist === "any" ? SET.artists.map(a => a.id) : [artist];
+  const wins = arts.map(a => staff ? staffHours(a, date) : workHours(a, date)).filter(Boolean);
+  if (!wins.length) return [];
+  const lo = Math.min(...wins.map(w => w[0])), hi = Math.max(...wins.map(w => w[1]));
   const out = [];
   // clients can book from 30 min ahead; staff can also add a client who is already in the chair today
   // clients: no later than SET.leadMin before the visit (owner setting, default 2 hours); staff can add any time today
@@ -227,10 +245,10 @@ function slotsFor(date, artist, dur, needChair = selNeedsChair(), staff = false,
   if (staff) minStart = date < todayKey() ? 1e9 : 0;
   else { const e = new Date(Date.now() + ((SET && SET.leadMin) ?? 120) * 60e3), ek = keyOf(e);
     minStart = date < ek ? 1e9 : date === ek ? e.getHours() * 60 + e.getMinutes() : 0; }
-  for (let t = SET.open; t + dur <= SET.close; t += STEP) {
+  for (let t = lo; t + dur <= hi; t += STEP) {
     if (t < minStart) continue;
     if (needChair && !chairFree(date, t, dur, ignoreId)) continue;
-    const ok = artist === "any" ? freeArtists(date, t, dur).some(a => staff || inWindow(a, date)) : (staff || inWindow(artist, date)) && artistFree(artist, date, t, dur, ignoreId);
+    const ok = arts.some(a => canTake(a, date, t, dur, staff, ignoreId));
     if (ok) out.push(t);
   }
   return out;
@@ -399,8 +417,15 @@ onSnapshot(query(SC("busy"), where("date", ">=", addDays(todayKey(), -1))), snap
 onSnapshot(SC("reviews"), snap => {
   REVIEWS = snap.docs.map(d => Object.assign({ id: d.id }, d.data())).sort((a, b) => (b.created || 0) - (a.created || 0)); render(true);
 }, () => { REVIEWS = []; });
+onSnapshot(SC("sched"), snap => {
+  const m = {}; snap.docs.forEach(d => { const x = d.data() || {}; if (!x.artist || !/^\d{4}-\d{2}$/.test(x.ym || "")) return;
+    const o = m[x.artist] || (m[x.artist] = {});
+    Object.entries(x.days || {}).forEach(([dd, w]) => { if (Array.isArray(w) && w.length === 2 && w[1] > w[0]) o[x.ym + "-" + pad2(Number(dd))] = [Number(w[0]), Number(w[1])]; }); });
+  SCHED = m; render(true);
+}, () => {});
 onSnapshot(SC("avatars"), snap => {
-  const m = {}, w = {}; snap.docs.forEach(d => { const x = d.data(); if (x && x.img) m[d.id] = x.img; if (x && x.ahead >= 7) w[d.id] = x.ahead; }); AVATARS = m; ARTIST_AHEAD = w; render(true);
+  const m = {}, w = {}; snap.docs.forEach(d => { const x = d.data(); if (x && x.img) m[d.id] = x.img; if (x && x.ahead >= 7) w[d.id] = x.ahead; }); AVATARS = m; ARTIST_AHEAD = w;
+  const so = {}; snap.docs.forEach(d => { if ((d.data() || {}).sched === true) so[d.id] = true; }); SCHED_ON = so; render(true);
 }, () => {});
 onSnapshot(query(SC("works"), where("hidden", "==", false)), snap => {
   PUB_WORKS = snap.docs.map(d => Object.assign({ id: d.id }, d.data())).sort((a, b) => (b.created || 0) - (a.created || 0));
@@ -1431,7 +1456,7 @@ function vTime() {
   if (!S.date) S.date = firstOpenDay();
   let days = "", k = todayKey();
   for (let i = 0; i < daysAhead(); i++) {
-    const d = dateOf(k), closed = isClosed(k);
+    const d = dateOf(k), closed = !dayOpen(k, S.artist);
     if (i === 0 || d.getDate() === 1) days += `<span class="day-mon" aria-hidden="true">${MON_N[d.getMonth()]}</span>`;
     days += `<button class="day" data-act="date" data-v="${k}" aria-pressed="${k === S.date}" ${closed ? "disabled" : ""} aria-label="${longDate(k)}${closed ? ", выходной" : ""}"><small>${i === 0 ? "Сегодня" : DOW[d.getDay()]}</small><b>${d.getDate()}</b></button>`;
     k = addDays(k, 1);
@@ -1772,10 +1797,13 @@ function vJournal() {
     const i = ARTS.findIndex(a => a.id === x.artist), mine = ROLE === "owner" || x.artist === MY_ARTIST, armed = S.armed === "brk:" + x.id;
     return `<button class="appt a-break" ${mine ? `data-act="${armed ? "brk-del" : "brk-arm"}" data-v="${esc(x.id)}"` : "disabled"} style="top:${(x.start - OPEN) / 60 * H + 2}px;height:${Math.max(22, x.dur / 60 * H - 4)}px;left:calc(44px + ${i} * ${colW} + 3px);width:calc(${colW} - 6px)" aria-label="Перерыв ${hm(x.start)}–${hm(x.start + x.dur)}">
       <span style="font-weight:700;opacity:.85">${hm(x.start)}–${hm(x.start + x.dur)}</span><b>${esc(x.label || "Перерыв")}</b>${armed ? `<span style="color:var(--bad);font-weight:700">Нажмите ещё раз — удалить</span>` : ""}</button>`; }).join("");
+  const offs = ARTS.map((a, i) => { if (!SCHED_ON[a.id]) return "";
+    const w = workHours(a.id, k), seg = (x, y) => y > x ? `<div class="j-off" style="top:${(x - OPEN) / 60 * H}px;height:${(y - x) / 60 * H}px;left:calc(44px + ${i} * ${colW});width:calc(${colW})"></div>` : "";
+    return w ? seg(OPEN, Math.min(CLOSE, w[0])) + seg(Math.max(OPEN, w[1]), CLOSE) : seg(OPEN, CLOSE); }).join("");
   const nm = nowMin();
   const nowLine = (k === todayKey() && nm >= OPEN && nm <= CLOSE) ? `<div class="now" style="top:${(nm - OPEN) / 60 * H}px"></div>` : "";
   return `<div class="jhead"><div><div class="step">Журнал записей</div><h1 class="h1">${esc(k === todayKey() ? "Сегодня, " + shortDate(k) : longDate(k))}</h1></div>
-    <div class="btns"><button class="back" data-act="cal-open" aria-label="Календарь: месяц и год">${ICON.cal}</button></div></div>
+    <div class="btns"><button class="chip" data-act="sc-open" style="height:44px">График</button><button class="back" data-act="cal-open" aria-label="Календарь: месяц и год">${ICON.cal}</button></div></div>
   ${jDayStrip(k)}
   ${subBanner()}
   ${notifCard()}
@@ -1784,7 +1812,7 @@ function vJournal() {
   ${isClosed(k) ? `<div class="empty">Выходной день.</div>` : `
   <div class="jgrid${S.jSlide ? " slide-" + S.jSlide : ""}" data-swipe="jday">
     <div class="jcols" style="grid-template-columns:repeat(${cols},minmax(0,1fr))">${ARTS.map(a => `<span>${esc(a.name)}</span>`).join("")}</div>
-    <div class="jbody" style="height:${(CLOSE - OPEN) / 60 * H + 8}px;margin-top:8px">${hours}${vlines}${k >= todayKey() ? jSlots(ARTS, OPEN, CLOSE, H, colW, k) : ""}${blocks}${brks}${nowLine}</div>
+    <div class="jbody" style="height:${(CLOSE - OPEN) / 60 * H + 8}px;margin-top:8px">${hours}${vlines}${offs}${k >= todayKey() ? jSlots(ARTS, OPEN, CLOSE, H, colW, k) : ""}${blocks}${brks}${nowLine}</div>
   </div>`}
   <div class="legend"><span><i style="background:var(--accent-soft);outline:1.5px dashed var(--accent)"></i>Новая, ждёт подтверждения</span><span><i style="background:var(--accent-soft)"></i>Подтверждена</span></div>`;
 }
@@ -2065,6 +2093,54 @@ async function qrPoster() {
   if (file && navigator.canShare && navigator.canShare({ files: [file] }) && /Android|iPhone|iPad/i.test(navigator.userAgent)) { try { await navigator.share({ files: [file], title: name }); return "shared"; } catch (e) { if (e && e.name === "AbortError") return "cancel"; } }
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
   return "saved";
+}
+/* ---------- «График работы»: open days and hours for online booking (like DIKIDI) ---------- */
+function vSched() {
+  const C = S.sc, aid = C.artist, [y, m] = C.ym.split("-").map(Number), own = ROLE === "master";
+  const first = new Date(y, m - 1, 1), lead = (first.getDay() + 6) % 7, nd = new Date(y, m, 0).getDate(), today = todayKey(), on = !!SCHED_ON[aid];
+  let g = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"].map(d => `<span class="cal-wd">${d}</span>`).join("");
+  for (let i = 0; i < lead; i++) g += "<span></span>";
+  for (let d = 1; d <= nd; d++) {
+    const k = ymd(y, m - 1, d), w = (SCHED[aid] || {})[k], past = k < today, sel = C.sel.includes(k);
+    const sub = w ? hm(w[0]).replace(":00", "") + "–" + hm(w[1]).replace(":00", "") : "";
+    g += past ? `<span class="cal-d past${w ? " sc-on" : ""}"><b>${d}</b><i>${sub}</i></span>`
+      : `<button class="cal-d${w ? " sc-on" : ""}${sel ? " sel" : ""}${k === today ? " today" : ""}" data-act="sc-day" data-v="${k}" aria-pressed="${sel}" aria-label="${d} ${MONG[m - 1]}${w ? ", работаю " + hm(w[0]) + "–" + hm(w[1]) : ", не работаю"}"><b>${d}</b><i>${sub}</i></button>`;
+  }
+  const times = []; for (let t = 6 * 60; t <= 23 * 60; t += 30) times.push(t);
+  const n = C.sel.length, anyOpen = C.sel.some(k => (SCHED[aid] || {})[k]);
+  const opened = Object.keys(SCHED[aid] || {}).filter(k => k >= today).length;
+  return `${header("", "График работы", "journal")}
+  ${own ? "" : `<div class="card stack" style="padding:12px 14px"><b class="small">Мастер</b>${chips("sc-artist", SET.artists.map(a => [a.id, a.name]), aid, "Мастер")}</div>`}
+  <div class="card stack" style="gap:8px"><b class="small">Онлайн-запись ${own ? "ко мне" : "к мастеру"}</b>
+    <div class="seg" role="group" aria-label="Когда можно записаться"><button data-act="sc-mode" data-v="0" aria-pressed="${!on}">Все рабочие дни салона</button><button data-act="sc-mode" data-v="1" aria-pressed="${on}">Только по графику</button></div>
+    <span class="tiny muted">${on ? (opened ? "Клиенты видят только открытые дни и часы." : "⚠ Нет открытых дней — клиенты сейчас не могут записаться. Выберите дни ниже и нажмите «Открыть».") : "Сейчас клиенты видят все рабочие дни салона. Включите «Только по графику», чтобы открывать дни самостоятельно."}</span></div>
+  <div class="jhead"><h2 class="h2" style="margin:0">${MON_N[m - 1]} ${y}</h2><div class="btns"><button class="back" data-act="sc-m" data-v="-1" aria-label="Предыдущий месяц">${ICON.back}</button><button class="back" data-act="sc-m" data-v="1" aria-label="Следующий месяц">${ICON.next}</button></div></div>
+  <div class="cal-grid sc-grid">${g}</div>
+  <div class="chips chips-wrap"><button class="chip" data-act="sc-pick" data-v="wd">Будни месяца</button><button class="chip" data-act="sc-pick" data-v="all">Все дни месяца</button>${n ? `<button class="chip" data-act="sc-pick" data-v="none">Снять выбор</button>` : ""}</div>
+  ${n ? `<div class="card stack cal-panel">
+    <b>Выбрано: ${n} ${plural(n, ["день", "дня", "дней"])}</b>
+    <div class="grid2"><label class="field" for="scS">С<select id="scS">${times.map(t => `<option value="${t}" ${t === C.s ? "selected" : ""}>${hm(t)}</option>`).join("")}</select></label>
+      <label class="field" for="scE">До<select id="scE">${times.map(t => `<option value="${t}" ${t === C.e ? "selected" : ""}>${hm(t)}</option>`).join("")}</select></label></div>
+    ${S.scErr ? `<div class="err-box" role="alert">${esc(S.scErr)}</div>` : ""}
+    <button class="btn" data-act="sc-save" ${S.saving ? "disabled" : ""}>${S.saving ? "Сохраняем…" : "Открыть для записи"}</button>
+    ${anyOpen ? `<button class="btn ghost" data-act="sc-close" ${S.saving ? "disabled" : ""}>Закрыть выбранные дни</button>` : ""}
+    <span class="tiny muted">Записи, которые уже есть, не удаляются. Перерывы и выходные внутри дня ставятся кнопкой «Перерыв».</span>
+  </div>` : `<p class="tiny muted">Нажмите на дни, чтобы выбрать их (можно сразу несколько), затем укажите часы и нажмите «Открыть для записи».</p>`}
+  <div class="legend"><span><i class="cal-lg" style="background:var(--accent-soft);border-color:var(--accent)"></i>Открыт для записи</span><span><i class="cal-lg"></i>Не работает</span></div>`;
+}
+function scReadForm() { const a = document.getElementById("scS"), b = document.getElementById("scE"); if (a) S.sc.s = Number(a.value); if (b) S.sc.e = Number(b.value); }
+async function scWrite(change) {   // change: { "YYYY-MM-DD": [s, e] | null }
+  const aid = S.sc.artist, byMonth = {};
+  Object.keys(change).forEach(k => { (byMonth[k.slice(0, 7)] = byMonth[k.slice(0, 7)] || {})[k.slice(8)] = change[k]; });
+  const batch = writeBatch(db);
+  Object.entries(byMonth).forEach(([ym, ch]) => {
+    const days = {}; Object.entries(SCHED[aid] || {}).forEach(([k, w]) => { if (k.startsWith(ym + "-")) days[k.slice(8)] = w; });
+    Object.entries(ch).forEach(([dd, w]) => { if (w) days[dd] = w; else delete days[dd]; });
+    const ref = SD("sched", aid + "~" + ym);
+    if (Object.keys(days).length) batch.set(ref, { artist: aid, ym, days, updated: Date.now() }); else batch.delete(ref);
+  });
+  await batch.commit();
+  const o = SCHED[aid] || (SCHED[aid] = {}); Object.entries(change).forEach(([k, w]) => { if (w) o[k] = w; else delete o[k]; });
 }
 /* ---------- reschedule a booking (new date / time) ---------- */
 function vResched() {
@@ -2403,7 +2479,7 @@ function vReportMaster(mine) {
 
 function ownerTabs() {
   const n = PENDING.length + NEWB.filter(b => b.status === "confirmed" && (b.created || 0) > inboxSeen).length;
-  const t = (v, ic, lab) => `<button class="tab" data-act="go" data-v="${v}" ${S.view === v || (v === "report" && S.view === "reportMaster") || (v === "journal" && (S.view === "cal" || S.view === "break")) || (v === "settings" && ["share", "tpl", "notif", "admins"].includes(S.view)) || (v === "clients" && (S.view === "client" || S.view === "clientNew" || S.view === "clientImport")) ? 'aria-current="page"' : ""}>${ic}${lab}${v === "inbox" && n ? `<span class="badge">${n}</span>` : ""}</button>`;
+  const t = (v, ic, lab) => `<button class="tab" data-act="go" data-v="${v}" ${S.view === v || (v === "report" && S.view === "reportMaster") || (v === "journal" && (S.view === "cal" || S.view === "break" || S.view === "sched")) || (v === "settings" && ["share", "tpl", "notif", "admins"].includes(S.view)) || (v === "clients" && (S.view === "client" || S.view === "clientNew" || S.view === "clientImport")) ? 'aria-current="page"' : ""}>${ic}${lab}${v === "inbox" && n ? `<span class="badge">${n}</span>` : ""}</button>`;
   return `<nav class="tabs" aria-label="Меню салона">${t("journal", ICON.cal, "Журнал")}${t("inbox", ICON.bell, "Новые")}${t("clients", ICON.users, "Клиенты")}${t("report", ICON.chart, ROLE === "master" ? "Заработок" : "Отчёт")}${t("works", ICON.grid, "Работы")}${t("settings", ICON.gear, ROLE === "master" ? "Аккаунт" : "Настройки")}</nav>`;
 }
 function saveBar() {
@@ -2521,6 +2597,7 @@ function render(keepScroll) {
         case "resched": html = S.rs ? vResched() : vJournal(); break;
         case "break": html = S.brk ? vBreak() : vJournal(); break;
         case "cal": html = S.cal ? vCal() : vJournal(); break;
+        case "sched": html = S.sc ? vSched() : vJournal(); break;
         case "inbox": html = vInbox(); break;
         case "works": html = vWorks(); break;
         case "manual": html = S.mb ? vManual() : vJournal(); break;
@@ -2740,6 +2817,29 @@ document.addEventListener("click", async e => {
     case "mb-time": if (S.mb) { S.mb.time = +v; S.mb.picked = false; render(true); } break;
     case "mb-save": saveManual(); break;
     case "jday": S.jDate = addDays(S.jDate, Number(v)); watchJday(); render(true); break;
+    case "sc-open": { const k = S.jDate < todayKey() ? todayKey() : S.jDate;
+      S.sc = { ym: k.slice(0, 7), artist: ROLE === "master" ? MY_ARTIST : (S.sc && S.sc.artist) || SET.artists[0].id, sel: [], s: SET.open, e: SET.close }; S.scErr = ""; go("sched"); break; }
+    case "sc-artist": if (S.sc) { scReadForm(); S.sc.artist = v; S.sc.sel = []; render(true); } break;
+    case "sc-m": if (S.sc) { scReadForm(); const [y, m] = S.sc.ym.split("-").map(Number), d = new Date(y, m - 1 + Number(v), 1); S.sc.ym = d.getFullYear() + "-" + pad2(d.getMonth() + 1); render(true); } break;
+    case "sc-day": if (S.sc) { scReadForm(); S.scErr = ""; const C = S.sc; C.sel = C.sel.includes(v) ? C.sel.filter(x => x !== v) : C.sel.concat(v);
+      if (C.sel.length === 1) { const w = (SCHED[C.artist] || {})[v]; if (w) { C.s = w[0]; C.e = w[1]; } } render(true); } break;
+    case "sc-pick": if (S.sc) { scReadForm(); const C = S.sc, [y, m] = C.ym.split("-").map(Number), nd = new Date(y, m, 0).getDate(), t = todayKey();
+      if (v === "none") C.sel = []; else for (let d = 1; d <= nd; d++) { const k = ymd(y, m - 1, d), wd = dateOf(k).getDay(); if (k >= t && (v === "all" || (wd > 0 && wd < 6)) && !C.sel.includes(k)) C.sel.push(k); }
+      render(true); } break;
+    case "sc-mode": if (S.sc && !S.saving) { const aid = S.sc.artist, on = v === "1"; if (!(ROLE === "owner" || aid === MY_ARTIST)) break;
+      try { await setDoc(SD("avatars", aid), { sched: on, updated: Date.now() }, { merge: true }); if (on) SCHED_ON[aid] = true; else delete SCHED_ON[aid];
+        toast(on ? "Клиенты видят только дни из графика" : "Клиенты видят все рабочие дни салона"); }
+      catch (err) { toast(/permission/i.test(String(err && (err.code || err.message))) ? "Не сохранилось: владельцу нужно обновить правила базы" : errText(err)); }
+      render(true); } break;
+    case "sc-save": case "sc-close": if (S.sc && !S.saving && S.sc.sel.length) { scReadForm(); const C = S.sc;
+      const a = el.dataset.act;
+      if (a === "sc-save" && !(C.e > C.s)) { S.scErr = "Время «до» должно быть позже, чем «с»"; render(true); break; }
+      const ch = {}; C.sel.forEach(k => { ch[k] = a === "sc-save" ? [C.s, C.e] : null; });
+      S.saving = true; render(true);
+      try { await scWrite(ch); const n = C.sel.length; C.sel = [];
+        toast((a === "sc-save" ? "Открыто для записи: " : "Закрыто: ") + n + " " + plural(n, ["день", "дня", "дней"]) + (a === "sc-save" && !SCHED_ON[C.artist] ? ". Включите «Только по графику»" : "")); }
+      catch (err) { S.scErr = /permission/i.test(String(err && (err.code || err.message))) ? "Не сохранилось: владельцу нужно обновить правила базы" : errText(err); }
+      S.saving = false; render(true); } break;
     case "jset": if (v !== S.jDate) { S.jDate = v; watchJday(); render(true); } break;
     case "jtoday": S.jDate = todayKey(); watchJday(); render(true); break;
     case "forgot": forgot(); break;
@@ -3014,7 +3114,8 @@ async function book() {
   }
   const dur = selDur();
   let artist = S.artist;
-  if (artist === "any") artist = freeArtists(S.date, S.time, dur).filter(a => inWindow(a, S.date))[0];
+  if (artist === "any") artist = SET.artists.map(a => a.id).find(a => canTake(a, S.date, S.time, dur, false));
+  else if (!canTake(artist, S.date, S.time, dur, false)) artist = null;
   const chair = selNeedsChair();
   if (!artist || !artistFree(artist, S.date, S.time, dur) || (chair && !chairFree(S.date, S.time, dur))) { toast("Это время только что заняли. Выберите другое."); S.time = null; go("time"); return; }
   const id = doc(SC("bookings")).id;

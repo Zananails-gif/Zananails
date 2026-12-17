@@ -198,12 +198,23 @@ service cloud.firestore {
       allow delete: if mainOwner();
     }
     // Фото профиля мастера: видят все; меняет владелец или сам мастер (только своё)
+    // График работы мастера: открытые для онлайн-записи дни и часы (один документ на мастера и месяц)
+    match /sched/{id} {
+      allow read: if true;
+      allow create, update: if (mainOwner() || (myArtist() != '' && request.resource.data.artist == myArtist() && (resource == null || resource.data.artist == myArtist())))
+        && id == request.resource.data.artist + '~' + request.resource.data.ym
+        && request.resource.data.keys().hasOnly(['artist','ym','days','updated'])
+        && request.resource.data.artist is string && request.resource.data.ym is string && request.resource.data.ym.size() == 7
+        && request.resource.data.days is map && request.resource.data.days.size() <= 31;
+      allow delete: if mainOwner() || (myArtist() != '' && resource.data.artist == myArtist());
+    }
     match /avatars/{artistId} {
       allow read: if true;
       allow write: if (mainOwner() || (myArtist() != '' && artistId == myArtist()))
-        && request.resource.data.keys().hasOnly(['img','updated','ahead'])
+        && request.resource.data.keys().hasOnly(['img','updated','ahead','sched'])
         && (!request.resource.data.keys().hasAny(['img']) || (request.resource.data.img is string && request.resource.data.img.size() < 80000))
-        && (!request.resource.data.keys().hasAny(['ahead']) || (request.resource.data.ahead is int && request.resource.data.ahead >= 0 && request.resource.data.ahead <= 366));
+        && (!request.resource.data.keys().hasAny(['ahead']) || (request.resource.data.ahead is int && request.resource.data.ahead >= 0 && request.resource.data.ahead <= 366))
+        && (!request.resource.data.keys().hasAny(['sched']) || request.resource.data.sched is bool);
     }
     // Фото в полном размере (отдельно, чтобы галерея грузилась быстро)
     match /workImages/{id} {
@@ -418,12 +429,23 @@ service cloud.firestore {
         allow delete: if sOwner();
       }
       // Фото профиля мастера: видят все; меняет владелец или сам мастер (только своё)
+      // График работы мастера: открытые для онлайн-записи дни и часы (один документ на мастера и месяц)
+      match /sched/{id} {
+        allow read: if true;
+        allow create, update: if (sOwner() || (sArtist() != '' && request.resource.data.artist == sArtist() && (resource == null || resource.data.artist == sArtist())))
+          && id == request.resource.data.artist + '~' + request.resource.data.ym
+          && request.resource.data.keys().hasOnly(['artist','ym','days','updated'])
+          && request.resource.data.artist is string && request.resource.data.ym is string && request.resource.data.ym.size() == 7
+          && request.resource.data.days is map && request.resource.data.days.size() <= 31;
+        allow delete: if sOwner() || (sArtist() != '' && resource.data.artist == sArtist());
+      }
       match /avatars/{artistId} {
         allow read: if true;
         allow write: if (sOwner() || (sArtist() != '' && artistId == sArtist()))
-          && request.resource.data.keys().hasOnly(['img','updated','ahead'])
+          && request.resource.data.keys().hasOnly(['img','updated','ahead','sched'])
           && (!request.resource.data.keys().hasAny(['img']) || (request.resource.data.img is string && request.resource.data.img.size() < 80000))
-          && (!request.resource.data.keys().hasAny(['ahead']) || (request.resource.data.ahead is int && request.resource.data.ahead >= 0 && request.resource.data.ahead <= 366));
+          && (!request.resource.data.keys().hasAny(['ahead']) || (request.resource.data.ahead is int && request.resource.data.ahead >= 0 && request.resource.data.ahead <= 366))
+          && (!request.resource.data.keys().hasAny(['sched']) || request.resource.data.sched is bool);
       }
       // Фото в полном размере (отдельно, чтобы галерея грузилась быстро)
       match /workImages/{id} {

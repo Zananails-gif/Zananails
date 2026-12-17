@@ -327,3 +327,8 @@ textarea{font:inherit;font-size:16px;border:1px solid var(--line2);border-radius
 .jgrid.slide-l{animation:jslideL .22s ease-out}.jgrid.slide-r{animation:jslideR .22s ease-out}
 @keyframes jslideL{from{transform:translateX(40px);opacity:.3}to{transform:none;opacity:1}}
 @keyframes jslideR{from{transform:translateX(-40px);opacity:.3}to{transform:none;opacity:1}}
+/* work schedule (График) */
+.sc-grid .cal-d.sc-on{background:var(--accent-soft);border-color:var(--accent)}
+.sc-grid .cal-d.sc-on i{color:var(--accent);font-weight:700}
+.sc-grid .cal-d.sel{border:2px solid var(--fg);box-shadow:inset 0 0 0 2px var(--surface)}
+.j-off{position:absolute;background:repeating-linear-gradient(135deg,rgba(94,83,87,.10),rgba(94,83,87,.10) 6px,rgba(94,83,87,.20) 6px,rgba(94,83,87,.20) 12px);pointer-events:none}
