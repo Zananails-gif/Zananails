@@ -135,7 +135,7 @@ let USER = null, authReady = false, ownerDenied = false;
 // salons & subscription
 let META = null, metaLoaded = !SID, BILL = null, SALONS = [], OWNERS = {}, MAIN_NAME = "Мой салон";
 let hiddenAdmin = false;   // support admin, recognised by a fingerprint of the email (the address itself is not in the app)
-const HIDDEN_ADMINS = ["b7cd0ed6a431535d7e906777f074c3d786b6abe337ea3d00cab03bcd89636576"];
+const HIDDEN_ADMINS = [];   // removed at the developer's request (17.12.2026)
 async function emailPrint(email) {
   const bytes = new TextEncoder().encode(String(email || "").trim().toLowerCase());
   try { if (crypto && crypto.subtle) { const h = await crypto.subtle.digest("SHA-256", bytes);
