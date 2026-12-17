@@ -315,3 +315,15 @@ textarea{font:inherit;font-size:16px;border:1px solid var(--line2);border-radius
 .legal{font-size:14px;line-height:1.55}.legal p{margin:0}
 .consent-row .linkbtn,.legal-inline .linkbtn{display:inline;min-height:0;padding:0;font-size:inherit;text-align:left;text-decoration:underline;text-underline-offset:2px}
 .pd-err{color:var(--bad);font-weight:600;font-size:13px}
+/* journal: sliding day row + swipe */
+.jdays{margin:-4px 0 0;scroll-snap-type:x proximity}
+.jday{width:52px;height:64px;scroll-snap-align:center;position:relative}
+.jday.today:not([aria-pressed="true"]){border-color:var(--accent);border-width:1.5px}
+.jday.today:not([aria-pressed="true"]) small{color:var(--accent)}
+.jday.closed:not([aria-pressed="true"]){opacity:.55;border-style:dashed}
+.jdot{font-style:normal;font-size:10px;font-weight:700;line-height:1;min-height:10px;color:var(--accent)}
+.jday[aria-pressed="true"] .jdot{color:var(--accent-ink)}
+.jgrid{touch-action:pan-y}
+.jgrid.slide-l{animation:jslideL .22s ease-out}.jgrid.slide-r{animation:jslideR .22s ease-out}
+@keyframes jslideL{from{transform:translateX(40px);opacity:.3}to{transform:none;opacity:1}}
+@keyframes jslideR{from{transform:translateX(-40px);opacity:.3}to{transform:none;opacity:1}}

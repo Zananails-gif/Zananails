@@ -1735,6 +1735,21 @@ function vDenied() {
   <div class="note">${ICON.info}<span>Аккаунт <b>${esc(USER.email || "")}</b> не имеет доступа к кабинету салона. Проверьте, что UID этого аккаунта указан в правилах Firestore (см. SETUP-GUIDE.md, step 5).<br><br>UID: <b style="user-select:all;word-break:break-all">${esc(USER.uid)}</b></span></div>
   <button class="btn ghost" data-act="logout">Выйти</button>`;
 }
+// sliding row of days (like DIKIDI): tap a day, or swipe the schedule left / right
+function jDayStrip(k) {
+  const t = todayKey(), mine = ROLE === "master" && !shareView() ? MY_ARTIST : null;
+  let from = addDays(t, -30), to = addDays(t, 120);
+  if (k < from) from = addDays(k, -14); if (k > to) to = addDays(k, 30);
+  const cnt = {}; BUSY.forEach(x => { if (!x.brk && (!mine || x.artist === mine)) cnt[x.date] = (cnt[x.date] || 0) + 1; });
+  let h = "";
+  for (let d = from, i = 0; d <= to && i < 400; d = addDays(d, 1), i++) {
+    const D = dateOf(d), n = cnt[d] || 0, closed = isClosed(d);
+    if (d === from || D.getDate() === 1) h += `<span class="day-mon" aria-hidden="true">${MON_N[D.getMonth()]}</span>`;
+    h += `<button class="day jday${d === t ? " today" : ""}${closed ? " closed" : ""}" data-act="jset" data-v="${d}" aria-pressed="${d === k}" aria-label="${esc(longDate(d))}${n ? ", " + n + " " + plural(n, ["запись", "записи", "записей"]) : ""}${closed ? ", выходной" : ""}">
+      <small>${d === t ? "Сегодня" : DOW[D.getDay()]}</small><b>${D.getDate()}</b><i class="jdot">${n ? n : ""}</i></button>`;
+  }
+  return `<div class="days jdays" role="group" aria-label="Выбор дня">${h}</div>`;
+}
 function vJournal() {
   const k = S.jDate, H = 56, OPEN = SET.open, CLOSE = SET.close;
   const day = JDAY.filter(b => b.status !== "cancelled");
@@ -1760,13 +1775,14 @@ function vJournal() {
   const nm = nowMin();
   const nowLine = (k === todayKey() && nm >= OPEN && nm <= CLOSE) ? `<div class="now" style="top:${(nm - OPEN) / 60 * H}px"></div>` : "";
   return `<div class="jhead"><div><div class="step">Журнал записей</div><h1 class="h1">${esc(k === todayKey() ? "Сегодня, " + shortDate(k) : longDate(k))}</h1></div>
-    <div class="btns"><button class="back" data-act="jday" data-v="-1" aria-label="Предыдущий день">${ICON.back}</button><button class="back" data-act="jday" data-v="1" aria-label="Следующий день">${ICON.next}</button><button class="back" data-act="cal-open" aria-label="Календарь: месяц и год">${ICON.cal}</button></div></div>
+    <div class="btns"><button class="back" data-act="cal-open" aria-label="Календарь: месяц и год">${ICON.cal}</button></div></div>
+  ${jDayStrip(k)}
   ${subBanner()}
   ${notifCard()}
   <div class="btns"><button class="btn" style="flex:2" data-act="mb-new">${ICON.plus}Записать клиента</button><button class="btn ghost" style="flex:1" data-act="brk-new">Перерыв</button></div>
   <div class="stats"><span class="stat"><b>${day.length}</b> ${plural(day.length, ["запись", "записи", "записей"])}</span><span class="stat">Выручка: <b>${rub(revenue)}</b></span>${k !== todayKey() ? `<button class="stat" data-act="jtoday" style="font-weight:700;color:var(--accent)">К сегодняшнему дню</button>` : ""}</div>
   ${isClosed(k) ? `<div class="empty">Выходной день.</div>` : `
-  <div class="jgrid">
+  <div class="jgrid${S.jSlide ? " slide-" + S.jSlide : ""}" data-swipe="jday">
     <div class="jcols" style="grid-template-columns:repeat(${cols},minmax(0,1fr))">${ARTS.map(a => `<span>${esc(a.name)}</span>`).join("")}</div>
     <div class="jbody" style="height:${(CLOSE - OPEN) / 60 * H + 8}px;margin-top:8px">${hours}${vlines}${k >= todayKey() ? jSlots(ARTS, OPEN, CLOSE, H, colW, k) : ""}${blocks}${brks}${nowLine}</div>
   </div>`}
@@ -2724,6 +2740,7 @@ document.addEventListener("click", async e => {
     case "mb-time": if (S.mb) { S.mb.time = +v; S.mb.picked = false; render(true); } break;
     case "mb-save": saveManual(); break;
     case "jday": S.jDate = addDays(S.jDate, Number(v)); watchJday(); render(true); break;
+    case "jset": if (v !== S.jDate) { S.jDate = v; watchJday(); render(true); } break;
     case "jtoday": S.jDate = todayKey(); watchJday(); render(true); break;
     case "forgot": forgot(); break;
     case "gallery-master": S.gMaster = v || "all"; S.gCat = "all"; go("gallery"); break;
@@ -2828,6 +2845,13 @@ document.addEventListener("click", e => {
   saveClientCard(k, { name: c.name, phone: c.phone || "", remindedAt: Date.now() }).catch(() => {});
 }, true);
 document.addEventListener("input", e => { if (e.target && e.target.id === "shareTxt") S.shareTxt = e.target.value; });
+// swipe the journal schedule left / right to change the day
+{ let sx = 0, sy = 0, st = 0, el = null;
+  document.addEventListener("touchstart", e => { el = e.target.closest && e.target.closest("[data-swipe]"); if (!el || e.touches.length !== 1) { el = null; return; }
+    sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = Date.now(); }, { passive: true });
+  document.addEventListener("touchend", e => { if (!el) return; const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy; el = null;
+    if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5 || Date.now() - st > 800 || S.view !== "journal") return;
+    S.jDate = addDays(S.jDate, dx < 0 ? 1 : -1); S.jSlide = dx < 0 ? "l" : "r"; watchJday(); render(true); setTimeout(() => { S.jSlide = null; }, 30); }, { passive: true }); }
 document.addEventListener("change", async e => {
   if (e.target.dataset && e.target.dataset.ahead) { const id = e.target.dataset.ahead, n = Number(e.target.value); if (e.target.closest("[data-ahead-box]")) S.aheadOpen = true;
     if (!(ROLE === "owner" || id === MY_ARTIST)) return;
