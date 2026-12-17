@@ -11,7 +11,11 @@ import { firebaseConfig } from "./config.js";
 
 /* ================= constants & helpers ================= */
 const STEP = 30;
-const daysAhead = () => Math.min(366, Math.max(7, Number(SET && SET.bookAhead) || 62));   // how far ahead clients can book (owner setting, default 2 months)
+const salonAhead = () => Math.min(366, Math.max(7, Number(SET && SET.bookAhead) || 62));   // how far ahead clients can book (owner setting, default 2 months)
+// each master may set her own window (saved with her profile photo record); "any master" = the widest one
+const artistAhead = id => { const n = Number(ARTIST_AHEAD[id]); return n >= 7 ? Math.min(366, n) : salonAhead(); };
+const daysAhead = (artist = S.artist) => !SET ? 62 : artist && artist !== "any" ? artistAhead(artist) : Math.max(salonAhead(), ...SET.artists.map(a => artistAhead(a.id)));
+const inWindow = (id, date) => date <= addDays(todayKey(), artistAhead(id) - 1);
 const DOW = ["Вс","Пн","Вт","Ср","Чт","Пт","Сб"];
 const DOWL = ["Воскресенье","Понедельник","Вторник","Среда","Четверг","Пятница","Суббота"];
 const MONG = ["января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря"];
@@ -170,7 +174,7 @@ const isAdmin = () => isRealOwner() || (!!USER && adminAllFlag);
 let JDAY = [], PENDING = [], RECENT = [];
 let ROLE = null, MY_ARTIST = null, needVerify = false, noStaff = false, roleChecking = false;
 let STAFF = {}, MASTER_ALL = [];
-let PUB_WORKS = [], ALL_WORKS = [], FULL = {}, REPORT = null, NEWB = [], AVATARS = {}, REVIEWS = [];
+let PUB_WORKS = [], ALL_WORKS = [], FULL = {}, REPORT = null, NEWB = [], AVATARS = {}, REVIEWS = [], ARTIST_AHEAD = {};
 const NEW_WINDOW = 2 * 24 * 3600 * 1000;
 let inboxSeen = lsGet(lsk("nb-inbox-seen"), 0);
 const OWNER_UID = firebaseConfig.ownerUid || "";
@@ -226,7 +230,7 @@ function slotsFor(date, artist, dur, needChair = selNeedsChair(), staff = false,
   for (let t = SET.open; t + dur <= SET.close; t += STEP) {
     if (t < minStart) continue;
     if (needChair && !chairFree(date, t, dur, ignoreId)) continue;
-    const ok = artist === "any" ? freeArtists(date, t, dur).length > 0 : artistFree(artist, date, t, dur, ignoreId);
+    const ok = artist === "any" ? freeArtists(date, t, dur).some(a => staff || inWindow(a, date)) : (staff || inWindow(artist, date)) && artistFree(artist, date, t, dur, ignoreId);
     if (ok) out.push(t);
   }
   return out;
@@ -396,7 +400,7 @@ onSnapshot(SC("reviews"), snap => {
   REVIEWS = snap.docs.map(d => Object.assign({ id: d.id }, d.data())).sort((a, b) => (b.created || 0) - (a.created || 0)); render(true);
 }, () => { REVIEWS = []; });
 onSnapshot(SC("avatars"), snap => {
-  const m = {}; snap.docs.forEach(d => { const x = d.data(); if (x && x.img) m[d.id] = x.img; }); AVATARS = m; render(true);
+  const m = {}, w = {}; snap.docs.forEach(d => { const x = d.data(); if (x && x.img) m[d.id] = x.img; if (x && x.ahead >= 7) w[d.id] = x.ahead; }); AVATARS = m; ARTIST_AHEAD = w; render(true);
 }, () => {});
 onSnapshot(query(SC("works"), where("hidden", "==", false)), snap => {
   PUB_WORKS = snap.docs.map(d => Object.assign({ id: d.id }, d.data())).sort((a, b) => (b.created || 0) - (a.created || 0));
@@ -1411,7 +1415,7 @@ function vArtist() {
   return `${header("Шаг 2 из 4", "Выберите мастера", "services")}
   <div class="list">${opts.map(o => {
     let next = "Нет свободных окон на 3 недели"; let k = todayKey();
-    for (let i = 0; i < daysAhead(); i++) { if (slotsFor(k, o.id, dur).length) { next = "Ближайшее окно: " + (i === 0 ? "сегодня" : i === 1 ? "завтра" : shortDate(k)); break; } k = addDays(k, 1); }
+    for (let i = 0; i < daysAhead(o.id); i++) { if (slotsFor(k, o.id, dur).length) { next = "Ближайшее окно: " + (i === 0 ? "сегодня" : i === 1 ? "завтра" : shortDate(k)); break; } k = addDays(k, 1); }
     const on = S.artist === o.id;
     return `<button class="opt" data-act="artist" data-v="${esc(o.id)}" aria-pressed="${on}">
       ${o.id === "any" ? `<div class="thumb avatar">✱</div>` : avatar(o.id, o.name)}
@@ -1702,6 +1706,14 @@ function vNoStaff() {
   <button class="btn" data-act="recheck">Проверить снова</button>
   <button class="btn ghost" data-act="logout">Выйти</button>`;
 }
+const AHEAD_OPTS = [[14, "2 недели"], [21, "3 недели"], [31, "1 месяц"], [62, "2 месяца"], [92, "3 месяца"], [183, "полгода"], [366, "год"]];
+const aheadLabel = n => (AHEAD_OPTS.find(x => x[0] === n) || [0, n + " дн."])[1];
+function aheadSelect(id, forOwner) {
+  const own = Number(ARTIST_AHEAD[id]) || 0;
+  return `<label class="field" for="ahead-${esc(id)}">Онлайн-запись ко мне открыта на
+    <select id="ahead-${esc(id)}" data-ahead="${esc(id)}" ${S.aheadBusy ? "disabled" : ""}><option value="0" ${own ? "" : "selected"}>как в салоне (${aheadLabel(salonAhead())})</option>${AHEAD_OPTS.map(([n, l]) => `<option value="${n}" ${own === n ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+    ${forOwner ? "" : `<span class="tiny muted" style="margin-top:-6px">Клиенты смогут записаться к вам онлайн не дальше этого срока. Сами вы можете записать клиента на любую дату.</span>`}`;
+}
 function vMasterAccount() {
   return `<h1 class="h1" style="font-size:26px">Аккаунт</h1>
   <button class="card row sub-banner neutral" data-act="go" data-v="notif"><span><b>Уведомления</b><br><span class="tiny muted">${lsGet(lsk("nb-push-on"), false) ? "Включены на этом телефоне" : "Новые записи со звуком"}</span></span><b>›</b></button>
@@ -1710,6 +1722,7 @@ function vMasterAccount() {
       <div style="min-width:0"><p class="small" style="margin:0">Вы вошли как мастер <b>${esc(artistName(MY_ARTIST))}</b></p>
       <button class="linkbtn" style="padding-left:0" data-act="av-pick" data-v="${esc(MY_ARTIST)}" ${S.avBusy ? "disabled" : ""}>${S.avBusy ? "Загружаем фото…" : AVATARS[MY_ARTIST] ? "Сменить фото профиля" : "Добавить фото профиля"}</button></div></div>
     <p class="tiny muted" style="margin-top:-4px">Клиенты видят это фото, когда выбирают мастера.</p>
+    ${aheadSelect(MY_ARTIST)}
     <p class="small muted">${esc(USER.email || "")}</p>
     <p class="tiny muted">Вы видите только свои записи. Название салона, цены и список мастеров меняет владелец.</p>
     <a class="btn sm ghost" href="#">Открыть приложение для клиентов</a>
@@ -2182,6 +2195,7 @@ function vSettings() {
     <label class="field" for="dAhead">Онлайн-запись открыта вперёд на
       <select id="dAhead" data-d="bookAhead">${[[14, "2 недели"], [21, "3 недели"], [31, "1 месяц"], [62, "2 месяца"], [92, "3 месяца"], [183, "полгода"], [366, "год"]].map(([n, l]) => `<option value="${n}" ${Number(D.bookAhead || 62) === n ? "selected" : ""}>${l}</option>`).join("")}</select></label>
     <span class="tiny muted" style="margin-top:-6px">Сколько дней вперёд клиенты видят в онлайн-записи. Мастер и владелец могут записывать на любую дату.</span>
+    ${SET.artists.length ? `<details class="card stack" style="padding:10px 14px" ${S.aheadOpen ? "open" : ""} data-ahead-box="1"><summary class="small" style="font-weight:700;cursor:pointer">Свой срок у мастеров</summary>${SET.artists.map(a => `<div class="stack" style="gap:4px;margin-top:8px"><b class="small">${esc(a.name)}</b>${aheadSelect(a.id, true).replace("Онлайн-запись ко мне открыта на", "Онлайн-запись к мастеру")}</div>`).join("")}</details>` : ""}
     <label class="field" for="dLead">Онлайн-запись — не позже чем за
       <select id="dLead" data-d="leadMin">${[[30, "30 минут"], [60, "1 час"], [120, "2 часа"], [180, "3 часа"], [240, "4 часа"], [360, "6 часов"], [720, "12 часов"], [1440, "1 день"]].map(([m, l]) => `<option value="${m}" ${Number(D.leadMin ?? 120) === m ? "selected" : ""}>${l} до визита</option>`).join("")}</select></label>
     <span class="tiny muted" style="margin-top:-6px">Клиенты не видят время, до которого осталось меньше. Мастер и владелец могут записать клиента вручную на любое свободное время.</span>
@@ -2815,6 +2829,13 @@ document.addEventListener("click", e => {
 }, true);
 document.addEventListener("input", e => { if (e.target && e.target.id === "shareTxt") S.shareTxt = e.target.value; });
 document.addEventListener("change", async e => {
+  if (e.target.dataset && e.target.dataset.ahead) { const id = e.target.dataset.ahead, n = Number(e.target.value); if (e.target.closest("[data-ahead-box]")) S.aheadOpen = true;
+    if (!(ROLE === "owner" || id === MY_ARTIST)) return;
+    S.aheadBusy = true;
+    try { await setDoc(SD("avatars", id), n ? { ahead: n, updated: Date.now() } : { ahead: 0, updated: Date.now() }, { merge: true });
+      if (n) ARTIST_AHEAD[id] = n; else delete ARTIST_AHEAD[id]; toast(n ? "Онлайн-запись открыта на " + aheadLabel(n) : "Как в салоне: " + aheadLabel(salonAhead())); }
+    catch (err) { toast(/permission/i.test(String(err && (err.code || err.message))) ? "Не сохранилось: владельцу нужно обновить правила базы" : errText(err)); }
+    S.aheadBusy = false; render(true); return; }
   if (e.target.dataset && e.target.dataset.rebook && ROLE === "owner") { try { await updateDoc(settingsRef, { rebookDays: Number(e.target.value) }); toast("Сохранено"); } catch (err) { toast(errText(err)); } return; }
   if (e.target.dataset && e.target.dataset.impMaster != null && S.imp && S.imp.map) { S.imp.map[e.target.dataset.impMaster] = e.target.value; render(true); return; }
   if (S.brk && ["brkDate", "brkStart", "brkDur", "brkRep"].includes(e.target.id)) { const K = S.brk, v = e.target.value;
@@ -2865,7 +2886,7 @@ async function saveAvatar(id, file) {
     ctx.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 240, 240);
     let q = 0.85, out = c.toDataURL("image/jpeg", q);
     while (out.length > 45000 && q > 0.4) { q -= 0.1; out = c.toDataURL("image/jpeg", q); }
-    await setDoc(SD("avatars", id), { img: out, updated: Date.now() });
+    await setDoc(SD("avatars", id), { img: out, updated: Date.now() }, { merge: true });
     AVATARS[id] = out; toast("Фото профиля сохранено");
   } catch (err) { toast(err && err.message === "bad image" ? "Не удалось открыть фото. Попробуйте другое." : errText(err)); }
   S.avBusy = false; render(true);
@@ -2969,7 +2990,7 @@ async function book() {
   }
   const dur = selDur();
   let artist = S.artist;
-  if (artist === "any") artist = freeArtists(S.date, S.time, dur)[0];
+  if (artist === "any") artist = freeArtists(S.date, S.time, dur).filter(a => inWindow(a, S.date))[0];
   const chair = selNeedsChair();
   if (!artist || !artistFree(artist, S.date, S.time, dur) || (chair && !chairFree(S.date, S.time, dur))) { toast("Это время только что заняли. Выберите другое."); S.time = null; go("time"); return; }
   const id = doc(SC("bookings")).id;

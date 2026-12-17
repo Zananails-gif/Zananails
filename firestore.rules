@@ -201,8 +201,9 @@ service cloud.firestore {
     match /avatars/{artistId} {
       allow read: if true;
       allow write: if (mainOwner() || (myArtist() != '' && artistId == myArtist()))
-        && request.resource.data.keys().hasOnly(['img','updated'])
-        && request.resource.data.img is string && request.resource.data.img.size() < 80000;
+        && request.resource.data.keys().hasOnly(['img','updated','ahead'])
+        && (!request.resource.data.keys().hasAny(['img']) || (request.resource.data.img is string && request.resource.data.img.size() < 80000))
+        && (!request.resource.data.keys().hasAny(['ahead']) || (request.resource.data.ahead is int && request.resource.data.ahead >= 0 && request.resource.data.ahead <= 366));
     }
     // Фото в полном размере (отдельно, чтобы галерея грузилась быстро)
     match /workImages/{id} {
@@ -420,8 +421,9 @@ service cloud.firestore {
       match /avatars/{artistId} {
         allow read: if true;
         allow write: if (sOwner() || (sArtist() != '' && artistId == sArtist()))
-          && request.resource.data.keys().hasOnly(['img','updated'])
-          && request.resource.data.img is string && request.resource.data.img.size() < 80000;
+          && request.resource.data.keys().hasOnly(['img','updated','ahead'])
+          && (!request.resource.data.keys().hasAny(['img']) || (request.resource.data.img is string && request.resource.data.img.size() < 80000))
+          && (!request.resource.data.keys().hasAny(['ahead']) || (request.resource.data.ahead is int && request.resource.data.ahead >= 0 && request.resource.data.ahead <= 366));
       }
       // Фото в полном размере (отдельно, чтобы галерея грузилась быстро)
       match /workImages/{id} {
