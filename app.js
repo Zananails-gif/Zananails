@@ -213,6 +213,7 @@ function freeArtists(date, start, dur) {
 /* ---- «График работы»: a master who works by schedule is bookable only on the days (and hours) she opened ---- */
 let SCHED = {}, SCHED_ON = {};
 const pad2 = n => String(n).padStart(2, "0");
+const fullOff = (aid, date) => BUSY.filter(x => x.brk && x.artist === aid && x.date === date && x.start <= SET.open && x.start + x.dur >= SET.close);
 // working hours of a master on a date, or null (day off). Without a schedule: salon hours on the salon's working days.
 function workHours(aid, date) {
   if (SCHED_ON[aid]) { const w = SCHED[aid] && SCHED[aid][date]; return w && w[1] > w[0] ? w : null; }
@@ -1456,9 +1457,9 @@ function vTime() {
   if (!S.date) S.date = firstOpenDay();
   let days = "", k = todayKey();
   for (let i = 0; i < daysAhead(); i++) {
-    const d = dateOf(k), closed = !dayOpen(k, S.artist);
+    const d = dateOf(k), closed = !dayOpen(k, S.artist) || !slotsFor(k, S.artist, dur).length;
     if (i === 0 || d.getDate() === 1) days += `<span class="day-mon" aria-hidden="true">${MON_N[d.getMonth()]}</span>`;
-    days += `<button class="day" data-act="date" data-v="${k}" aria-pressed="${k === S.date}" ${closed ? "disabled" : ""} aria-label="${longDate(k)}${closed ? ", выходной" : ""}"><small>${i === 0 ? "Сегодня" : DOW[d.getDay()]}</small><b>${d.getDate()}</b></button>`;
+    days += `<button class="day" data-act="date" data-v="${k}" aria-pressed="${k === S.date}" ${closed ? "disabled" : ""} aria-label="${longDate(k)}${closed ? ", нет свободного времени" : ""}"><small>${i === 0 ? "Сегодня" : DOW[d.getDay()]}</small><b>${d.getDate()}</b></button>`;
     k = addDays(k, 1);
   }
   const slots = slotsFor(S.date, S.artist, dur);
@@ -2101,19 +2102,23 @@ function vSched() {
   let g = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"].map(d => `<span class="cal-wd">${d}</span>`).join("");
   for (let i = 0; i < lead; i++) g += "<span></span>";
   for (let d = 1; d <= nd; d++) {
-    const k = ymd(y, m - 1, d), w = (SCHED[aid] || {})[k], past = k < today, sel = C.sel.includes(k);
-    const sub = w ? hm(w[0]).replace(":00", "") + "–" + hm(w[1]).replace(":00", "") : "";
+    const k = ymd(y, m - 1, d), w = (SCHED[aid] || {})[k], past = k < today, sel = C.sel.includes(k), off = !past && fullOff(aid, k).length;
+    const sub = off ? "выходной" : w ? hm(w[0]).replace(":00", "") + "–" + hm(w[1]).replace(":00", "") : "";
     g += past ? `<span class="cal-d past${w ? " sc-on" : ""}"><b>${d}</b><i>${sub}</i></span>`
-      : `<button class="cal-d${w ? " sc-on" : ""}${sel ? " sel" : ""}${k === today ? " today" : ""}" data-act="sc-day" data-v="${k}" aria-pressed="${sel}" aria-label="${d} ${MONG[m - 1]}${w ? ", работаю " + hm(w[0]) + "–" + hm(w[1]) : ", не работаю"}"><b>${d}</b><i>${sub}</i></button>`;
+      : `<button class="cal-d${w ? " sc-on" : ""}${off ? " sc-off" : ""}${sel ? " sel" : ""}${k === today ? " today" : ""}" data-act="sc-day" data-v="${k}" aria-pressed="${sel}" aria-label="${d} ${MONG[m - 1]}${w ? ", работаю " + hm(w[0]) + "–" + hm(w[1]) : ", не работаю"}"><b>${d}</b><i>${sub}</i></button>`;
   }
   const times = []; for (let t = 6 * 60; t <= 23 * 60; t += 30) times.push(t);
   const n = C.sel.length, anyOpen = C.sel.some(k => (SCHED[aid] || {})[k]);
   const opened = Object.keys(SCHED[aid] || {}).filter(k => k >= today).length;
+  const blocked = Object.keys(SCHED[aid] || {}).filter(k => k >= today && fullOff(aid, k).length).sort();
   return `${header("", "График работы", "journal")}
   ${own ? "" : `<div class="card stack" style="padding:12px 14px"><b class="small">Мастер</b>${chips("sc-artist", SET.artists.map(a => [a.id, a.name]), aid, "Мастер")}</div>`}
   <div class="card stack" style="gap:8px"><b class="small">Онлайн-запись ${own ? "ко мне" : "к мастеру"}</b>
     <div class="seg" role="group" aria-label="Когда можно записаться"><button data-act="sc-mode" data-v="0" aria-pressed="${!on}">Все рабочие дни салона</button><button data-act="sc-mode" data-v="1" aria-pressed="${on}">Только по графику</button></div>
     <span class="tiny muted">${on ? (opened ? "Клиенты видят только открытые дни и часы." : "⚠ Нет открытых дней — клиенты сейчас не могут записаться. Выберите дни ниже и нажмите «Открыть».") : "Сейчас клиенты видят все рабочие дни салона. Включите «Только по графику», чтобы открывать дни самостоятельно."}</span></div>
+  ${blocked.length ? `<div class="card stack" role="alert" style="gap:8px;border:2px solid var(--bad)"><b>На ${blocked.length} ${plural(blocked.length, ["открытом дне", "открытых днях", "открытых днях"])} стоит «Выходной»</b>
+    <span class="small muted">Поэтому клиенты не могут записаться в эти дни (${esc(blocked.slice(0, 5).map(k => +k.slice(8) + " " + MONG[+k.slice(5, 7) - 1].slice(0, 3)).join(", "))}${blocked.length > 5 ? "…" : ""}). Уберите выходные, если в эти дни ${own ? "вы работаете" : "мастер работает"}.</span>
+    <button class="btn" data-act="sc-unblock" ${S.saving ? "disabled" : ""}>Убрать «Выходной» в открытые дни</button></div>` : ""}
   <div class="jhead"><h2 class="h2" style="margin:0">${MON_N[m - 1]} ${y}</h2><div class="btns"><button class="back" data-act="sc-m" data-v="-1" aria-label="Предыдущий месяц">${ICON.back}</button><button class="back" data-act="sc-m" data-v="1" aria-label="Следующий месяц">${ICON.next}</button></div></div>
   <div class="cal-grid sc-grid">${g}</div>
   <div class="chips chips-wrap"><button class="chip" data-act="sc-pick" data-v="wd">Будни месяца</button><button class="chip" data-act="sc-pick" data-v="all">Все дни месяца</button>${n ? `<button class="chip" data-act="sc-pick" data-v="none">Снять выбор</button>` : ""}</div>
@@ -2139,7 +2144,10 @@ async function scWrite(change) {   // change: { "YYYY-MM-DD": [s, e] | null }
     const ref = SD("sched", aid + "~" + ym);
     if (Object.keys(days).length) batch.set(ref, { artist: aid, ym, days, updated: Date.now() }); else batch.delete(ref);
   });
+  let removed = 0;
+  Object.entries(change).forEach(([k, w]) => { if (w) fullOff(aid, k).forEach(x => { batch.delete(SD("busy", x.id)); removed++; }); });
   await batch.commit();
+  S.scRemoved = removed;
   const o = SCHED[aid] || (SCHED[aid] = {}); Object.entries(change).forEach(([k, w]) => { if (w) o[k] = w; else delete o[k]; });
 }
 /* ---------- reschedule a booking (new date / time) ---------- */
@@ -2826,6 +2834,13 @@ document.addEventListener("click", async e => {
     case "sc-pick": if (S.sc) { scReadForm(); const C = S.sc, [y, m] = C.ym.split("-").map(Number), nd = new Date(y, m, 0).getDate(), t = todayKey();
       if (v === "none") C.sel = []; else for (let d = 1; d <= nd; d++) { const k = ymd(y, m - 1, d), wd = dateOf(k).getDay(); if (k >= t && (v === "all" || (wd > 0 && wd < 6)) && !C.sel.includes(k)) C.sel.push(k); }
       render(true); } break;
+    case "sc-unblock": if (S.sc && !S.saving) { const aid = S.sc.artist, t = todayKey();
+      const del = Object.keys(SCHED[aid] || {}).filter(k => k >= t).flatMap(k => fullOff(aid, k));
+      S.saving = true; render(true);
+      try { for (let i = 0; i < del.length; i += 400) { const batch = writeBatch(db); del.slice(i, i + 400).forEach(x => batch.delete(SD("busy", x.id))); await batch.commit(); }
+        toast("Снято выходных: " + del.length + ". Клиенты снова могут записаться в открытые дни"); }
+      catch (err) { toast(errText(err)); }
+      S.saving = false; render(true); } break;
     case "sc-mode": if (S.sc && !S.saving) { const aid = S.sc.artist, on = v === "1"; if (!(ROLE === "owner" || aid === MY_ARTIST)) break;
       try { await setDoc(SD("avatars", aid), { sched: on, updated: Date.now() }, { merge: true }); if (on) SCHED_ON[aid] = true; else delete SCHED_ON[aid];
         toast(on ? "Клиенты видят только дни из графика" : "Клиенты видят все рабочие дни салона"); }
@@ -2837,7 +2852,7 @@ document.addEventListener("click", async e => {
       const ch = {}; C.sel.forEach(k => { ch[k] = a === "sc-save" ? [C.s, C.e] : null; });
       S.saving = true; render(true);
       try { await scWrite(ch); const n = C.sel.length; C.sel = [];
-        toast((a === "sc-save" ? "Открыто для записи: " : "Закрыто: ") + n + " " + plural(n, ["день", "дня", "дней"]) + (a === "sc-save" && !SCHED_ON[C.artist] ? ". Включите «Только по графику»" : "")); }
+        toast((a === "sc-save" ? "Открыто для записи: " : "Закрыто: ") + n + " " + plural(n, ["день", "дня", "дней"]) + (S.scRemoved ? " · снято выходных: " + S.scRemoved : "") + (a === "sc-save" && !SCHED_ON[C.artist] ? ". Включите «Только по графику»" : "")); }
       catch (err) { S.scErr = /permission/i.test(String(err && (err.code || err.message))) ? "Не сохранилось: владельцу нужно обновить правила базы" : errText(err); }
       S.saving = false; render(true); } break;
     case "jset": if (v !== S.jDate) { S.jDate = v; watchJday(); render(true); } break;

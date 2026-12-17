@@ -332,3 +332,5 @@ textarea{font:inherit;font-size:16px;border:1px solid var(--line2);border-radius
 .sc-grid .cal-d.sc-on i{color:var(--accent);font-weight:700}
 .sc-grid .cal-d.sel{border:2px solid var(--fg);box-shadow:inset 0 0 0 2px var(--surface)}
 .j-off{position:absolute;background:repeating-linear-gradient(135deg,rgba(94,83,87,.10),rgba(94,83,87,.10) 6px,rgba(94,83,87,.20) 6px,rgba(94,83,87,.20) 12px);pointer-events:none}
+.sc-grid .cal-d.sc-off{background:repeating-linear-gradient(135deg,var(--surface),var(--surface) 5px,rgba(176,42,42,.10) 5px,rgba(176,42,42,.10) 10px);border-color:var(--bad)}
+.sc-grid .cal-d.sc-off i{color:var(--bad);font-weight:700}
