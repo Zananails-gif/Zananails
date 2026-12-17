@@ -1338,7 +1338,7 @@ function topBar() {
 }
 function header(step, title, backTo) {
   return `<div class="head"><button class="back" data-act="go" data-v="${backTo}" aria-label="Назад">${ICON.back}</button>
-    <div>${step ? `<div class="step">${step}</div>` : ""}<h1 class="h1">${esc(title)}</h1></div></div>`;
+    <div>${step ? `<div class="step">${step}</div>` : ""}${title ? `<h1 class="h1">${esc(title)}</h1>` : ""}</div></div>`;
 }
 const loading = () => `<div class="loading" role="status"><span class="spinner" aria-hidden="true"></span>Загрузка…</div>`;
 
@@ -1357,7 +1357,7 @@ function vHome() {
     <div class="meta"><span>${ICON.clock}${esc(hoursText())}</span>${SET.area ? `<span>${ICON.pin}${esc(SET.area)}</span>` : ""}</div>
     ${SET.phone ? `<div class="stack" style="gap:6px"><a class="call" href="tel:${esc(phoneDigits)}">${ICON.phone}Позвонить</a><span class="tiny muted" style="text-align:center;user-select:all">${esc(SET.phone)}</span></div>` : ""}
   </div>
-  ${preArtist() ? `<div class="card row" style="gap:12px">${avatar(preArtist(), artistName(preArtist()), 44)}<div><b>Запись к мастеру ${esc(artistName(preArtist()))}</b><div class="tiny muted">Выберите услугу — мастер уже выбран</div></div></div>` : ""}
+  ${preArtist() ? `<button class="mrow card" data-act="master" data-v="${esc(preArtist())}">${avatar(preArtist(), artistName(preArtist()), 44)}<span class="stack" style="flex:1;gap:2px;text-align:left"><b>Запись к мастеру ${esc(artistName(preArtist()))}</b><span class="tiny muted">Услуги, работы, отзывы и свободное время</span></span><span class="mchev">${ICON.next}</span></button>` : ""}
   ${worksStrip()}
   ${installBlock()}
   <section class="stack">
@@ -1366,7 +1366,7 @@ function vHome() {
   </section>
   <section class="stack">
     <h2 class="h2">Наши мастера</h2>
-    <div class="list">${SET.artists.map(a => `<div class="row">${avatar(a.id, a.name, 44)}<div style="flex:1;min-width:0"><b>${esc(a.name)}</b>${revOf(a.id).length ? `<button class="linkbtn revlink" data-act="reviews" data-v="${esc(a.id)}">${revLine(a.id)} ›</button>` : ""}<div class="tiny muted">${worksOf(a.id) ? worksOf(a.id) + " " + plural(worksOf(a.id), ["работа", "работы", "работ"]) + " в галерее" : "Мастер ногтевого сервиса"}</div></div>${worksOf(a.id) ? `<button class="linkbtn" data-act="gallery-master" data-v="${esc(a.id)}">Работы ›</button>` : ""}</div>`).join("")}</div>
+    <div class="list">${SET.artists.map(a => `<button class="mrow" data-act="master" data-v="${esc(a.id)}">${avatar(a.id, a.name, 48)}<span class="stack" style="flex:1;min-width:0;gap:2px;text-align:left"><b>${esc(a.name)}</b>${revOf(a.id).length ? `<span class="tiny rev-y">${revLine(a.id)}</span>` : ""}<span class="tiny muted">${worksOf(a.id) ? worksOf(a.id) + " " + plural(worksOf(a.id), ["работа", "работы", "работ"]) + " · услуги и запись" : "Услуги и запись"}</span></span><span class="mchev">${ICON.next}</span></button>`).join("")}</div>
   </section>
   ${pdLinks()}
   <a class="linkbtn" href="#owner" style="align-self:center;text-decoration:none">Вход для владельца салона</a>`;
@@ -1414,10 +1414,114 @@ function vPrivacy() {
 }
 const pdLinks = () => `<p class="tiny muted legal-inline" style="text-align:center;margin:0;line-height:1.8"><button class="linkbtn tiny" data-act="pd-open" data-v="privacy">Политика обработки персональных данных</button> · <button class="linkbtn tiny" data-act="pd-open" data-v="consent">Согласие на обработку ПДн</button></p>`;
 
+
+/* ================= DIKIDI-style: master page, month calendar, success ================= */
+function vMaster() {
+  const a = SET.artists.find(x => x.id === S.mPage);
+  if (!a) return `${header("", "Мастер", "home")}<div class="empty">Мастер не найден.</div>`;
+  const revs = revOf(a.id), works = PUB_WORKS.filter(w => w.artist === a.id);
+  const tabs = [["svc", "Услуги"]].concat(works.length ? [["works", "Работы"]] : [], revs.length ? [["rev", "Отзывы"]] : []);
+  if (!tabs.some(t => t[0] === S.mTab)) S.mTab = "svc";
+  let body = "";
+  if (S.mTab === "works") body = `<div class="wgrid">${works.map(w => `<button class="wtile" data-act="photo" data-v="${esc(w.id)}" aria-label="${esc(w.title || "Работа")}"><img src="${esc(w.thumb)}" alt="" loading="lazy"></button>`).join("")}</div>`;
+  else if (S.mTab === "rev") body = `<div class="list">${revs.slice().sort((x, y) => (y.created || 0) - (x.created || 0)).map(r => reviewCard(r)).join("")}</div>`;
+  else {
+    const cats = CATS.filter(c => SET.services.some(s => s.cat === c.id));
+    body = `${works.length ? `<div class="stack" style="gap:8px"><div style="display:flex;justify-content:space-between;align-items:baseline"><h2 class="h2">Примеры работ</h2><button class="linkbtn" data-act="m-tab" data-v="works" style="padding:0;min-height:32px">Все ${works.length} ›</button></div>
+      <div class="mworks">${works.slice(0, 4).map(w => `<button class="wtile" data-act="photo" data-v="${esc(w.id)}" aria-label="${esc(w.title || "Работа")}"><img src="${esc(w.thumb)}" alt="" loading="lazy"></button>`).join("")}</div></div>` : ""}
+    <h2 class="h2">Выберите услугу</h2>
+    ${cats.map(c => `<div class="stack" style="gap:8px">${cats.length > 1 ? `<span class="small muted" style="font-weight:700">${esc(c.id)}</span>` : ""}
+      ${SET.services.filter(s => s.cat === c.id).map(s => `<div class="msvc"><span class="stack" style="flex:1;min-width:0;gap:3px"><b class="small">${esc(s.name)}</b><span class="tiny muted">${durTxt(s.dur)} · ${rub(priceFor(s, a.id))}</span></span><button class="btn sm soft" data-act="m-book" data-v="${esc(s.id)}">Записаться</button></div>`).join("")}</div>`).join("")}`;
+  }
+  return `${header("", "", "home")}
+  <div class="mhead">${avatar(a.id, a.name, 76)}<div class="stack" style="gap:4px;min-width:0"><h1 class="h1 mname">${esc(a.name)}</h1><span class="small muted">Мастер ногтевого сервиса · ${esc(SET.name)}</span>${revs.length ? `<button class="linkbtn rev-y" data-act="m-tab" data-v="rev" style="padding:0;min-height:28px;justify-content:flex-start">${revLine(a.id)}</button>` : ""}</div></div>
+  ${tabs.length > 1 ? `<div class="mtabs" role="group" aria-label="Раздел">${tabs.map(([id, l]) => `<button data-act="m-tab" data-v="${id}" aria-pressed="${S.mTab === id}">${l}</button>`).join("")}</div>` : ""}
+  ${body}`;
+}
+const barMaster = () => clientTabs();
+// month calendar for the time step: pink = free time, grey = full, faint = outside the booking window
+function monthCal(dur) {
+  const t0 = todayKey(), last = addDays(t0, daysAhead() - 1);
+  if (!S.calM) S.calM = S.date.slice(0, 7);
+  const [y, m] = S.calM.split("-").map(Number);
+  const first = new Date(y, m - 1, 1), nDays = new Date(y, m, 0).getDate(), lead = (first.getDay() + 6) % 7;
+  const key = d => y + "-" + String(m).padStart(2, "0") + "-" + String(d).padStart(2, "0");
+  let cells = "";
+  for (let i = 0; i < lead; i++) cells += `<span></span>`;
+  for (let d = 1; d <= nDays; d++) {
+    const k = key(d), out = k < t0 || k > last;
+    const free = !out && dayOpen(k, S.artist) && slotsFor(k, S.artist, dur).length > 0;
+    const cls = out ? "cd out" : free ? "cd free" : "cd full";
+    cells += `<button class="${cls}" data-act="date" data-v="${k}" aria-pressed="${k === S.date}" ${free ? "" : "disabled"} aria-label="${esc(longDate(k))}${free ? "" : out ? "" : ", нет свободного времени"}">${d}</button>`;
+  }
+  const prevOk = S.calM > t0.slice(0, 7), nextOk = S.calM < last.slice(0, 7);
+  return `<div class="card mcal">
+    <div class="mcal-h"><button class="iconbtn" data-act="cal-m" data-v="-1" aria-label="Прошлый месяц" ${prevOk ? "" : "disabled"}>${ICON.back}</button><b>${MONN[m - 1]} ${y}</b><button class="iconbtn" data-act="cal-m" data-v="1" aria-label="Следующий месяц" ${nextOk ? "" : "disabled"}>${ICON.next}</button></div>
+    <div class="mcal-g mcal-w" aria-hidden="true"><span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span><span>Сб</span><span>Вс</span></div>
+    <div class="mcal-g">${cells}</div>
+    <div class="mcal-l"><span><i class="lg-free"></i>Есть время</span><span><i class="lg-full"></i>Нет мест</span></div></div>`;
+}
+function bookingIcs(b) {
+  const p = n => String(n).padStart(2, "0"), d = b.date.replace(/-/g, "");
+  const tm = t => d + "T" + p(Math.floor(t / 60)) + p(t % 60) + "00";
+  const end = b.start + b.dur, x = s => String(s || "").replace(/[\\,;]/g, m => "\\" + m).replace(/\n/g, " ");
+  return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//nailbook//RU", "BEGIN:VEVENT", "UID:" + b.id + "@nailbook",
+    "DTSTAMP:" + new Date().toISOString().replace(/[-:]/g, "").slice(0, 15) + "Z",
+    "DTSTART:" + tm(b.start), "DTEND:" + (end >= 1440 ? tm(1439) : tm(end)),
+    "SUMMARY:" + x(SET.name + ": " + (b.serviceNames || []).join(", ")),
+    "DESCRIPTION:" + x("Мастер " + artistName(b.artist) + (SET.phone ? ". Телефон салона " + SET.phone : "")),
+    ...(SET.area ? ["LOCATION:" + x(SET.area)] : []),
+    "BEGIN:VALARM", "TRIGGER:-PT2H", "ACTION:DISPLAY", "DESCRIPTION:" + x("Запись в " + SET.name), "END:VALARM",
+    "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+}
+function addToCalendar(id) {
+  const b = MY[id]; if (!b) return;
+  const txt = bookingIcs(b);
+  if (isIOS()) { location.href = "data:text/calendar;charset=utf-8," + encodeURIComponent(txt); return; }
+  const url = URL.createObjectURL(new Blob([txt], { type: "text/calendar;charset=utf-8" }));
+  const a = document.createElement("a"); a.href = url; a.download = "zapis-" + b.date + ".ics";
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000);
+  toast("Откройте скачанный файл — запись добавится в календарь");
+}
+const mapsUrl = () => "https://yandex.ru/maps/?text=" + encodeURIComponent((SET.area || "") + (SET.name ? ", " + SET.name : ""));
+function vDone() {
+  const b = MY[S.done];
+  if (!b) return vBookings();
+  const pend = b.status === "pending";
+  const ids = lsGet(lsk("nb-remind"), []);
+  const canRemind = pushSupported() && Notification.permission !== "denied" && !lsGet(lsk("nb-remind-no"), false);
+  const row = (k, v) => `<div class="drow"><span class="muted">${k}</span><b>${v}</b></div>`;
+  return `<div class="done-top"><div class="done-ico${pend ? " wait" : ""}">${pend ? ICON.clock : ICON.check}</div>
+    <h1 class="h1 mname" style="text-align:center">${pend ? "Запись отправлена!" : "Вы записаны!"}</h1>
+    <p class="small muted" style="margin:0;text-align:center">${pend ? "Салон скоро подтвердит запись — статус будет в «Мои записи»." : "Мастер получил уведомление. Ждём вас!"}</p></div>
+  <div class="card stack" style="gap:10px">
+    ${row("Когда", esc(shortDate(b.date)) + " · " + hm(b.start) + "–" + hm(b.start + b.dur))}
+    ${row("Мастер", esc(artistName(b.artist)))}
+    ${row("Услуги", esc((b.serviceNames || []).join(", ")))}
+    ${row("Цена", rub(b.total || 0))}
+    ${SET.area ? row("Адрес", esc(SET.area)) : ""}
+  </div>
+  <div class="stack" style="gap:10px">
+    <button class="btn ghost" data-act="ics" data-v="${esc(b.id)}">${ICON.cal}Добавить в календарь</button>
+    ${SET.area ? `<a class="btn ghost" href="${esc(mapsUrl())}" target="_blank" rel="noopener" style="text-decoration:none">${ICON.pin}Как добраться</a>` : ""}
+    ${canRemind ? (ids.includes(b.id) && Notification.permission === "granted" ? `<div class="card row notif-on" style="justify-content:center">${ICON.check}<b class="small">Напомним накануне визита</b></div>` : `<button class="btn ghost" data-act="remind-yes" data-v="${esc(b.id)}">${ICON.bell}Напомнить о визите</button>`) : ""}
+  </div>`;
+}
+const barDone = () => `<div class="cta wrap" style="flex-direction:column;align-items:stretch;gap:4px"><button class="btn" data-act="go" data-v="bookings">Мои записи</button><button class="linkbtn" data-act="go" data-v="home" style="align-self:center">Записаться ещё</button></div>`;
+// «Перенести» / «Повторить» from «Мои записи»
+function rebookFrom(id, move) {
+  const b = MY[id]; if (!b) return;
+  const sel = (b.services || []).filter(svcById);
+  if (!sel.length) { toast("Этих услуг больше нет — выберите заново"); go("home"); return; }
+  const aOk = SET.artists.some(a => a.id === b.artist);
+  Object.assign(S, { sel, artist: aOk ? b.artist : "any", date: null, time: null, calM: null, tried: false, addSvc: false, flowFrom: "bookings", moveFrom: move ? id : null });
+  go("time");
+}
+
 function vServices() {
   const cats = CATS.filter(c => SET.services.some(s => s.cat === c.id));
   const items = SET.services.filter(s => s.cat === S.cat);
-  return `${header("Шаг 1 из 4", "Выберите услуги", "home")}
+  return `${header(S.addSvc ? "" : "Шаг 1 из 4", S.addSvc ? "Добавьте услугу" : "Выберите услуги", S.addSvc ? "details" : "home")}
   <div class="chips" role="group" aria-label="Категория">${cats.map(c => `<button class="chip" data-act="tab-cat" data-v="${esc(c.id)}" aria-pressed="${c.id === S.cat}">${esc(c.id)}</button>`).join("")}</div>
   <div class="list">${items.map(s => {
     const on = S.sel.includes(s.id);
@@ -1431,7 +1535,7 @@ function vServices() {
 function barServices() {
   const n = S.sel.length;
   return `<div class="cta wrap"><div class="total"><span class="tiny muted">${n} ${plural(n, ["услуга", "услуги", "услуг"])} · ${durTxt(selDur() || 0)}</span><b>${selFrom() ? "от " : ""}${rub(selTotal())}</b></div>
-  <button class="btn" data-act="go" data-v="artist" ${n ? "" : "disabled"}>Далее</button></div>`;
+  <button class="btn" data-act="go" data-v="${S.addSvc ? "time" : "artist"}" ${n ? "" : "disabled"}>${S.addSvc ? "Готово" : "Далее"}</button></div>`;
 }
 
 function vArtist() {
@@ -1454,27 +1558,24 @@ const barArtist = () => `<div class="cta wrap"><button class="btn" data-act="go"
 
 function vTime() {
   const dur = selDur();
-  if (!S.date) S.date = firstOpenDay();
-  let days = "", k = todayKey();
-  for (let i = 0; i < daysAhead(); i++) {
-    const d = dateOf(k), closed = !dayOpen(k, S.artist) || !slotsFor(k, S.artist, dur).length;
-    if (i === 0 || d.getDate() === 1) days += `<span class="day-mon" aria-hidden="true">${MON_N[d.getMonth()]}</span>`;
-    days += `<button class="day" data-act="date" data-v="${k}" aria-pressed="${k === S.date}" ${closed ? "disabled" : ""} aria-label="${longDate(k)}${closed ? ", нет свободного времени" : ""}"><small>${i === 0 ? "Сегодня" : DOW[d.getDay()]}</small><b>${d.getDate()}</b></button>`;
-    k = addDays(k, 1);
-  }
+  if (!S.date) { S.date = firstOpenDay(); S.calM = null; }
   const slots = slotsFor(S.date, S.artist, dur);
   if (S.time != null && !slots.includes(S.time)) S.time = null;
   const groups = [["Утро", 0, 720], ["День", 720, 1020], ["Вечер", 1020, 1440]].map(([lab, a, b]) => {
     const ts = slots.filter(t => t >= a && t < b);
     if (!ts.length) return "";
-    return `<div class="stack" style="gap:8px"><span class="small muted" style="font-weight:700">${lab}</span>
-      <div class="slots">${ts.map(t => `<button class="slot" data-act="time" data-v="${t}" aria-pressed="${S.time === t}">${hm(t)}</button>`).join("")}</div></div>`;
+    return `<div class="tgrp"><span class="small muted">${lab}</span>
+      <div class="tchips">${ts.map(t => `<button class="slot" data-act="time" data-v="${t}" aria-pressed="${S.time === t}">${hm(t)}</button>`).join("")}</div></div>`;
   }).join("");
-  const d0 = dateOf(S.date);
-  return `${header("Шаг 3 из 4", "Выберите дату и время", "artist")}
-  <div class="small" style="font-weight:700">${MONN[d0.getMonth()]} ${d0.getFullYear()} · ${esc(S.artist === "any" ? "Любой мастер" : artistName(S.artist))} · ${durTxt(dur)}</div>
-  <div class="days" role="group" aria-label="Дата">${days}</div>
-  ${groups || `<div class="empty">На ${esc(longDate(S.date).toLowerCase())} свободного времени нет. Выберите другой день${S.artist !== "any" ? " или «Любой свободный мастер»" : ""}.</div>`}`;
+  const who = S.artist === "any" ? "Любой мастер" : artistName(S.artist);
+  const names = S.sel.map(id => (svcById(id) || {}).name).filter(Boolean).join(", ");
+  const back = S.addSvc ? "details" : S.flowFrom === "master" ? "master" : S.flowFrom === "bookings" ? "bookings" : "artist";
+  return `${header(S.moveFrom ? "Перенос записи" : S.flowFrom === "master" || S.flowFrom === "bookings" ? "" : "Шаг 3 из 4", "Дата и время", back)}
+  <div class="card row" style="gap:10px;padding:10px 12px">${S.artist === "any" ? `<div class="thumb avatar" style="width:40px;height:40px">✱</div>` : avatar(S.artist, who, 40)}
+    <div class="stack" style="gap:2px;min-width:0;flex:1"><b class="small">${esc(names)}</b><span class="tiny muted">${esc(who)} · ${durTxt(dur)} · ${selFrom() ? "от " : ""}${rub(selTotal())}</span></div></div>
+  ${monthCal(dur)}
+  <h2 class="h2" style="font-size:17px">${esc(longDate(S.date))}</h2>
+  ${groups || `<div class="empty">На этот день свободного времени нет. Выберите другой день${S.artist !== "any" ? " или «Любой свободный мастер»" : ""}.</div>`}`;
 }
 function barTime() {
   const t = S.time;
@@ -1485,13 +1586,14 @@ function barTime() {
 function vDetails() {
   const f = S.form, nameErr = S.tried && !f.name.trim(), phoneErr = S.tried && f.phone.replace(/\D/g, "").length < 7;
   const d = dateOf(S.date);
-  return `${header("Шаг 4 из 4", "Подтвердите запись", "time")}
+  return `${header(S.moveFrom ? "Перенос записи" : "", "Проверьте запись", "time")}
   <div class="card sum">
-    <div class="row"><div class="thumb" style="flex-direction:column;width:48px;height:48px"><span class="tiny" style="font-weight:700">${DOW[d.getDay()].toUpperCase()}</span><b style="font-size:17px;line-height:1">${d.getDate()}</b></div>
-      <div><b>${esc(longDate(S.date))}, ${hm(S.time)}</b><div class="small muted">${durTxt(selDur())} · ${esc(SET.name)}</div></div></div>
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px"><div class="stack" style="gap:2px"><b class="mname" style="font-size:20px">${d.getDate()} ${MONG[d.getMonth()]}, ${DOW[d.getDay()].toLowerCase()}</b><span class="small muted">${hm(S.time)} – ${hm(S.time + selDur())} · ${durTxt(selDur())}</span></div>
+      <button class="linkbtn" data-act="go" data-v="time" style="padding:0;min-height:32px">Изменить</button></div>
     <div class="hr"></div>
     ${S.sel.map(id => { const s = svcById(id); return s ? `<div class="sumrow"><span>${esc(s.name)}</span><span class="price">${selFrom() ? "от " + rub(minPrice(s)) : rub(priceFor(s, S.artist))}</span></div>` : ""; }).join("")}
     <div class="sumrow"><span class="muted">Мастер</span><span style="font-weight:600">${esc(S.artist === "any" ? "Любой свободный" : artistName(S.artist))}</span></div>
+    ${S.moveFrom ? "" : `<button class="btn addsvc" data-act="add-svc">${ICON.plus}Добавить ещё услугу</button>`}
     <div class="hr"></div>
     <div class="sumrow" style="font-size:16px;font-weight:700"><span>Итого</span><span class="price">${selFrom() ? "от " : ""}${rub(selTotal())}</span></div>
   </div>
@@ -1531,6 +1633,8 @@ function bookingCard(b) {
     ${isDone(b) ? (REVIEWS.some(r => r.id === b.id)
       ? `<div class="small muted">Ваш отзыв: ${starsHtml((REVIEWS.find(r => r.id === b.id) || {}).rating || 0)}</div>`
       : `<button class="btn sm ghost" data-act="rev-new" data-v="${esc(b.id)}">★ Оставить отзыв</button>`) : ""}
+    ${canCancel ? `<button class="btn sm ghost" data-act="c-move" data-v="${esc(b.id)}">Перенести на другое время</button>` : ""}
+    ${!canCancel && (b.services || []).some(svcById) ? `<button class="btn sm soft" data-act="c-again" data-v="${esc(b.id)}">Повторить запись</button>` : ""}
     ${canCancel ? (S.armed === b.id
       ? `<div class="btns"><button class="btn sm solid-danger" data-act="cancel" data-v="${esc(b.id)}">Да, отменить</button><button class="btn sm ghost" data-act="disarm">Оставить запись</button></div>`
       : `<button class="btn danger" data-act="arm" data-v="${esc(b.id)}">Отменить запись</button>`) : ""}
@@ -2559,7 +2663,7 @@ function render(keepScroll) {
   if (S.mode === "client") {
     if (!setLoaded) html = loading();
     else if (SID && metaLoaded && !META) html = vSalonMissing();
-    else if (SID && META && !SUB().active && ["home", "services", "artist", "time", "details", "gallery", "photo", "reviews"].includes(S.view || "home")) { html = vClientPaused(); b = clientTabs(); }
+    else if (SID && META && !SUB().active && ["home", "master", "services", "artist", "time", "details", "gallery", "photo", "reviews"].includes(S.view || "home")) { html = vClientPaused(); b = clientTabs(); }
     else if (!SET) html = `<div class="note">${ICON.info}<span>${setError ? "Не удалось загрузить данные салона. Проверьте подключение к интернету." : "Салон ещё не настроен. Владельцу нужно войти в кабинет салона."}</span></div><a class="linkbtn" href="#owner" style="align-self:center;text-decoration:none">Вход для владельца салона</a>`;
     else switch (S.view) {
       case "services": html = vServices(); b = barServices(); break;
@@ -2567,6 +2671,8 @@ function render(keepScroll) {
       case "time": html = vTime(); b = barTime(); break;
       case "details": html = vDetails(); b = barDetails(); break;
       case "bookings": html = vBookings(); b = clientTabs(); break;
+      case "master": html = vMaster(); b = barMaster(); break;
+      case "done": html = vDone(); b = barDone(); break;
       case "gallery": html = vGallery(); b = barGallery(); break;
       case "consent": html = vConsent(); break;
       case "privacy": html = vPrivacy(); break;
@@ -2659,7 +2765,7 @@ document.addEventListener("click", async e => {
       if (v === "details" && S.time == null) return;
       if (v === "settings" || S.view === "settings") { if (S.dirty && v !== "settings") { toast("Сначала сохраните или отмените изменения"); return; } S.draft = null; S.dirty = false; S.draftErr = ""; }
       go(v); break;
-    case "cat": S.cat = v; if (S.view !== "services") { S.sel = []; S.artist = preArtist() || "any"; S.date = null; S.time = null; S.tried = false; } go("services"); break;
+    case "cat": S.cat = v; if (S.view !== "services") { S.sel = []; S.artist = preArtist() || "any"; S.date = null; S.time = null; S.calM = null; S.tried = false; S.addSvc = false; S.flowFrom = null; S.moveFrom = null; } go("services"); break;
     case "tab-cat": S.cat = v; render(true); break;
     case "w-pick": pickWorkPhoto(); break;
     case "reviews": S.revMaster = v; go("reviews"); break;
@@ -2674,9 +2780,17 @@ document.addEventListener("click", async e => {
     case "rev-arm": S.armed = "r:" + v; S.revEdit = null; render(true); break;
     case "rev-del": deleteReview(v); break;
     case "av-pick": if (!S.avBusy && (ROLE === "owner" || v === MY_ARTIST)) pickImage(f => saveAvatar(v, f)); break;
-    case "svc": S.sel = S.sel.includes(v) ? S.sel.filter(x => x !== v) : S.sel.concat(v); S.time = null; S.date = null; render(true); break;
-    case "artist": S.artist = v; S.time = null; S.date = null; render(true); break;
+    case "svc": S.sel = S.sel.includes(v) ? S.sel.filter(x => x !== v) : S.sel.concat(v); if (!S.addSvc) { S.time = null; S.date = null; } render(true); break;
+    case "artist": S.artist = v; S.time = null; S.date = null; S.calM = null; render(true); break;
     case "date": S.date = v; S.time = null; render(true); break;
+    case "master": S.mPage = v; S.mTab = "svc"; go("master"); window.scrollTo(0, 0); break;
+    case "m-tab": S.mTab = v; render(true); break;
+    case "m-book": Object.assign(S, { sel: [v], artist: S.mPage, date: null, time: null, calM: null, tried: false, addSvc: false, flowFrom: "master", moveFrom: null }); go("time"); window.scrollTo(0, 0); break;
+    case "cal-m": { const [y, m] = (S.calM || S.date.slice(0, 7)).split("-").map(Number); const d = new Date(y, m - 1 + Number(v), 1); S.calM = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); render(true); break; }
+    case "add-svc": S.addSvc = true; S.cat = (svcById(S.sel[0]) || {}).cat || firstCatId(); go("services"); break;
+    case "ics": addToCalendar(v); break;
+    case "c-move": rebookFrom(v, true); break;
+    case "c-again": rebookFrom(v, false); break;
     case "time": S.time = Number(v); render(true); break;
     case "book": book(); break;
     case "btab": S.bookTab = v; render(true); break;
@@ -2863,7 +2977,7 @@ document.addEventListener("click", async e => {
     case "g-cat": S.gCat = v; render(true); break;
     case "photo": S.photo = v; loadFull(v); go("photo"); break;
     case "photo-nav": { const l = galleryList(PUB_WORKS), i = l.findIndex(x => x.id === S.photo); if (l.length) { S.photo = l[(i + Number(v) + l.length) % l.length].id; loadFull(S.photo); render(true); } break; }
-    case "book-master": Object.assign(S, { sel: [], artist: v, date: null, time: null, tried: false, cat: firstCatId() }); go("services"); break;
+    case "book-master": S.mPage = v; S.mTab = "svc"; go("master"); window.scrollTo(0, 0); break;
     case "w-cancel": S.workDraft = null; render(true); break;
     case "w-publish": publishWork(); break;
     case "w-arm": S.armed = "w:" + v; render(true); break;
@@ -3183,9 +3297,14 @@ async function book() {
   MY[id] = Object.assign({ id }, data); watchMine();
   pushEvent(id, "new", "client");
   if (pushSupported() && Notification.permission === "granted") clientRemind(id, false);
-  S.lastBooked = data.status; S.bookTab = "upcoming";
-  Object.assign(S, { sel: [], artist: "any", date: null, time: null, tried: false, form: { name: f.name, surname: f.surname || "", phone: f.phone, note: "", agree: !!f.agree } });
-  S.view = "bookings"; S.armed = null; render(false);
+  const moved = S.moveFrom && MY[S.moveFrom] && MY[S.moveFrom].status !== "cancelled" ? S.moveFrom : null;
+  if (moved) {   // «Перенести»: the new time is saved — now free the old one
+    try { const bt = writeBatch(db); bt.update(SD("bookings", moved), { status: "cancelled", updated: Date.now() }); bt.delete(SD("busy", moved)); await bt.commit(); pushEvent(moved, "cancel", "client"); }
+    catch (e) { toast("Новое время сохранено, но старую запись отменить не удалось — отмените её в «Мои записи»"); }
+  }
+  S.lastBooked = false; S.bookTab = "upcoming";
+  Object.assign(S, { sel: [], artist: "any", date: null, time: null, calM: null, tried: false, addSvc: false, flowFrom: null, moveFrom: null, done: id, form: { name: f.name, surname: f.surname || "", phone: f.phone, note: "", agree: !!f.agree } });
+  S.view = "done"; S.armed = null; render(false); window.scrollTo(0, 0);
 }
 async function cancelBooking(id) {
   try {
