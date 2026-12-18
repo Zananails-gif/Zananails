@@ -1832,7 +1832,7 @@ function vVerify() {
 }
 function vNoStaff() {
   return `<h1 class="h1">Нет доступа</h1>
-  <div class="note">${ICON.info}<span>Email <b>${esc(USER.email || "")}</b> ещё не добавлен владельцем салона. Попросите владельца открыть «Настройки → Мастера», вписать этот email у вашего имени и нажать «Сохранить». Затем нажмите «Проверить снова».</span></div>
+  <div class="note">${ICON.info}<span>Email <b>${esc(USER.email || "")}</b> ещё не добавлен владельцем салона. Попросите владельца добавить его: мастера — в «Настройки → Мастера» (email у вашего имени → «Сохранить»), администратора — в «Настройки → Администраторы». Затем нажмите «Проверить снова».</span></div>
   <button class="btn" data-act="recheck">Проверить снова</button>
   <button class="btn ghost" data-act="logout">Выйти</button>`;
 }
