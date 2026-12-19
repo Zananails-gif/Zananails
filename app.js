@@ -1151,7 +1151,7 @@ async function clientRemind(id, ask) {
   if (r.ok) { const ids = lsGet(lsk("nb-remind"), []); if (!ids.includes(id)) ids.push(id); lsSet(lsk("nb-remind"), ids.slice(-30)); }
   render(true); return !!r.ok;
 }
-const pushEvent = (id, type, by) => pushPost("/event", { id, type, by });
+const pushEvent = (id, type, by, extra) => pushPost("/event", Object.assign({ id, type, by }, extra || {}));
 // short chime for the open app (phones allow sound only after the first tap)
 let audioCtx = null;
 document.addEventListener("pointerdown", () => { try { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === "suspended") audioCtx.resume(); } catch (e) {} }, { passive: true });
@@ -1182,7 +1182,7 @@ function vNotif() {
     : `<button class="btn" data-act="push-on">${ICON.bell}Включить уведомления на этом телефоне</button>`}
   <div class="card stack" style="padding:0;gap:0">
     ${row("nb", "Новые записи", ROLE === "master" ? "Клиент записался к вам онлайн" : "Клиент записался онлайн")}
-    ${row("cn", "Отмены", "Клиент отменил запись")}
+    ${row("cn", "Отмены и переносы", "Клиент отменил запись или перенёс на другой день или время")}
     ${row("am", "Утро: записи на сегодня", "В 8:00 — сколько клиентов сегодня")}
     ${row("snd", "Звук в открытом приложении", "Сигнал и вибрация, когда приложение на экране")}
     ${DUAL_ART ? row("mine", "Только мои записи", "Новые записи, отмены и утро — только ваши клиенты, даже в режиме администратора") : ""}
@@ -3537,12 +3537,12 @@ async function book() {
   S.saving = false;
   const ids = lsGet(lsk("nb-my"), []); ids.unshift(id); lsSet(lsk("nb-my"), ids.slice(0, 30));
   MY[id] = Object.assign({ id }, data); watchMine();
-  pushEvent(id, "new", "client");
-  if (pushSupported() && Notification.permission === "granted") clientRemind(id, false);
   const moved = S.moveFrom && MY[S.moveFrom] && MY[S.moveFrom].status !== "cancelled" ? S.moveFrom : null;
+  if (!moved) pushEvent(id, "new", "client");
+  if (pushSupported() && Notification.permission === "granted") clientRemind(id, false);
   if (moved) {   // «Перенести»: the new time is saved — now free the old one
-    try { await logged(async () => { const bt = writeBatch(db); bt.update(SD("bookings", moved), withLog({ status: "cancelled", updated: Date.now() }, "cancel", "перенос на " + shortDate(data.date) + " " + hm(data.start))); bt.delete(SD("busy", moved)); await bt.commit(); }); pushEvent(moved, "cancel", "client"); }
-    catch (e) { toast("Новое время сохранено, но старую запись отменить не удалось — отмените её в «Мои записи»"); }
+    try { await logged(async () => { const bt = writeBatch(db); bt.update(SD("bookings", moved), withLog({ status: "cancelled", updated: Date.now() }, "cancel", "перенос на " + shortDate(data.date) + " " + hm(data.start))); bt.delete(SD("busy", moved)); await bt.commit(); }); pushEvent(id, "resched", "client", { from: moved }); }
+    catch (e) { pushEvent(id, "new", "client"); toast("Новое время сохранено, но старую запись отменить не удалось — отмените её в «Мои записи»"); }
   }
   S.lastBooked = false; S.bookTab = "upcoming";
   Object.assign(S, { sel: [], artist: "any", date: null, time: null, calM: null, tried: false, addSvc: false, flowFrom: null, moveFrom: null, done: id, form: { name: f.name, surname: f.surname || "", phone: f.phone, note: "", agree: !!f.agree } });

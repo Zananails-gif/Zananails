@@ -233,6 +233,15 @@ async function handle(req, env) {
       else sent = await toClient({ title: "Запись отменена", body: salonName + ": " + when + " отменена. Выберите другое время в приложении.", url: salonLink(salon), tag: "b-" + b.id });
     } else if (type === "confirm" && bk.status === "confirmed")
       sent = await toClient({ title: "Запись подтверждена", body: salonName + ": " + when + (artist ? ", мастер " + artist : "") + ". Ждём вас!", url: salonLink(salon), tag: "b-" + b.id });
+    else if (type === "resched" && by === "client" && bk.status !== "cancelled" && Date.now() - (bk.created || 0) < 15 * 60e3) {
+      // client moved a booking to another day/time: one message "было → стало" instead of "new" + "cancel"
+      const fromId = String(b.from || ""), old = /^[A-Za-z0-9]{10,40}$/.test(fromId) ? (await fsGet(pfx(salon) + "bookings/" + fromId)).data : null;
+      if (old && old.status === "cancelled" && String(old.phone || "") === String(bk.phone || "")) {
+        const oldWhen = niceDate(old.date) + " в " + hm(old.start), oa = old.artist !== bk.artist ? (await artistName(salon, old.artist)).artist : "";
+        sent = await sendAll((await staffSubs(salon, env)).filter(s => s.prefs.cn && (wholeSalon(s) || s.artist === bk.artist || s.artist === old.artist)),
+          { title: "Перенос записи: " + bk.name, body: "Было " + oldWhen + " → стало " + when + " · " + svc + (artist ? " · мастер " + artist : "") + (oa ? " (было: " + oa + ")" : ""), url: salonLink(salon, true), tag: "b-" + b.id }, env);
+      } else sent = await toStaff("nb", { title: "Новая запись: " + bk.name, body: when + " · " + svc + (artist ? " · мастер " + artist : ""), url: salonLink(salon, true), tag: "b-" + b.id });
+    }
     else if (type === "move" && bk.status !== "cancelled")
       sent = await toClient({ title: "Изменение в записи", body: salonName + ": " + when + ", теперь мастер " + (artist || "салона") + ".", url: salonLink(salon), tag: "b-" + b.id });
     return json(req, { ok: true, sent });
