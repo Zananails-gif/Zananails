@@ -81,6 +81,7 @@ const preArtist = () => PRE_ARTIST && SET && SET.artists.some(a => a.id === PRE_
 const salonUrl = (sid, owner) => location.origin + location.pathname + "?s=" + (sid || "main") + (owner ? "#owner" : "");
 
 const ICON = {
+  mail: '<svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>',
   users: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c.8-3.5 3.2-5.5 6-5.5s5.2 2 6 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M21 20c-.5-2.6-1.9-4.4-3.8-5.1"/></svg>',
   sms: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 10h8M8 13h5"/></svg>',
   back: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>',
@@ -214,7 +215,8 @@ const S = {
   bookTab: "upcoming", jDate: todayKey(), sheet: null, armed: null, lastBooked: false,
   draft: null, dirty: false, draftErr: "",
   login: { email: "", pw: "", err: "", busy: false, info: "", mode: "login" }, pwShow: {},
-  installEvt: null, hideInstall: lsGet("nb-install-hide", false)
+  installEvt: null, hideInstall: lsGet("nb-install-hide", false),
+  cust: { mode: "reg", name: "", phone: "", email: "", pw: "", agree: false, err: "", info: "", busy: false, tried: false }
 };
 
 const svcById = id => (SET ? SET.services.find(s => s.id === id) : null);
@@ -469,11 +471,60 @@ function watchMine() {
       const before = MY[id];
       MY[id] = snap.exists() ? Object.assign({ id }, snap.data()) : null;
       if (before && MY[id] && (before.status !== MY[id].status || before.artist !== MY[id].artist) && S.mode !== "owner") chime();
+      if (MY[id] && !MY[id].cuid && CUST) linkLocal();
       renderSoon(true);
     }, () => { MY[id] = null; });
   });
 }
 watchMine();
+
+/* ================= customer accounts (email + password, free Firebase Auth) =================
+   A customer's bookings carry cuid = her uid, so she can list them from any phone after signing in. */
+let CUST = null, custLoaded = false, custFor = "", custUnsub = [];
+const CUST_B = new Set(), linking = new Set();
+const phoneN = p => String(p || "").replace(/\D/g, "").slice(-10);
+// a signed-in customer: not staff of this salon (or a fresh account still waiting for email confirmation)
+const isCust = () => !!(USER && !ROLE && (noStaff || needVerify));
+const custOk = () => isCust() && USER.emailVerified;
+function stopCust() {
+  custUnsub.forEach(u => u()); custUnsub = []; CUST = null; custLoaded = false; custFor = "";
+  const local = lsGet(lsk("nb-my"), []);
+  CUST_B.forEach(id => { if (!local.includes(id)) delete MY[id]; }); CUST_B.clear();
+}
+function startCust() {
+  if (!custOk() || custFor === USER.uid) return;
+  stopCust(); custFor = USER.uid; const uid = USER.uid;
+  custUnsub.push(onSnapshot(SD("accounts", uid), snap => {
+    CUST = snap.exists() ? snap.data() : null; custLoaded = true;
+    if (!CUST) { const pd = lsGet("nb-cust-pend", null); if (pd && pd.email === (USER.email || "").toLowerCase()) saveCust(pd.name, pd.phone); }
+    else {
+      const f = S.form; if (!f.name && !f.phone) { f.name = CUST.name; f.surname = ""; f.phone = CUST.phone; }
+      linkLocal();
+    }
+    renderSoon(true);
+  }, () => { custLoaded = true; renderSoon(true); }));
+  custUnsub.push(onSnapshot(query(SC("bookings"), where("cuid", "==", uid)), snap => {
+    snap.docs.forEach(d => { CUST_B.add(d.id); MY[d.id] = Object.assign({ id: d.id }, d.data()); });
+    renderSoon(true);
+  }, () => {}));
+}
+// bookings made earlier from this phone (same phone number) join the account automatically
+function linkLocal() {
+  if (!custOk() || !CUST || !CUST.phoneN) return;
+  lsGet(lsk("nb-my"), []).forEach(id => {
+    const b = MY[id];
+    if (!b || b.cuid || linking.has(id) || phoneN(b.phone) !== CUST.phoneN) return;
+    linking.add(id);
+    updateDoc(SD("bookings", id), { cuid: USER.uid }).then(() => { b.cuid = USER.uid; }).catch(() => {});
+  });
+}
+async function saveCust(name, phone) {
+  const now = Date.now(), em = (USER.email || "").toLowerCase();
+  try {
+    await setDoc(SD("accounts", USER.uid), { name: String(name || "").trim().slice(0, 60), phone: String(phone || "").trim().slice(0, 25), phoneN: phoneN(phone), email: em, created: now, updated: now });
+    lsSet("nb-cust-pend", null); return true;
+  } catch (e) { return false; }
+}
 
 onAuthStateChanged(auth, user => {
   USER = user; authReady = true;
@@ -784,6 +835,7 @@ function vClient() {
   <div class="stat3"><div class="card"><span class="tiny muted">Визитов</span><b>${c.visits}</b></div><div class="card"><span class="tiny muted">Потрачено</span><b>${rub(c.spent)}</b></div><div class="card"><span class="tiny muted">Отмены</span><b>${c.cancels}</b></div></div>
   ${c.dk ? `<div class="card stack" style="gap:2px"><span class="tiny muted" style="font-weight:700">ИСТОРИЯ ИЗ DIKIDI</span><b>${c.dk.visits} ${plural(c.dk.visits, ["запись", "записи", "записей"])} · потрачено ${rub(c.dk.spent)}</b><span class="small muted">${c.dk.last ? "последняя запись " + esc(keyRu(c.dk.last)) : ""}${c.dk.bday ? (c.dk.last ? " · " : "") + "день рождения " + esc(c.dk.bday) : ""}</span></div>` : ""}
   ${c.last ? `<div class="card stack" style="gap:2px"><span class="tiny muted" style="font-weight:700">ПОСЛЕДНИЙ ВИЗИТ</span><b>${esc(shortDate(c.last))} · ${esc(c.lastSvc || "")}</b><span class="small muted">мастер ${esc(artistName(c.lastArtist))}${c.next ? " · следующая запись " + esc(shortDate(c.next)) : ""}</span></div>` : ""}
+  ${acctBlock(c)}
   <div class="card stack">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b style="font-size:16px;user-select:all">${esc(c.phone || "Телефон не указан")}</b>${fav ? `<span class="tiny muted">обычно к мастеру ${esc(artistName(fav))}</span>` : ""}</div>
     ${c.phone ? `<div class="msgbtns"><a class="btn sm ghost" href="tel:${esc(c.phone.replace(/[^\d+]/g, ""))}">${ICON.phone}Звонок</a>
@@ -804,6 +856,37 @@ function vClient() {
         ${b.status !== "cancelled" && !fut ? (c.wear[b.id] ? `<button class="linkbtn tiny" style="padding:0;text-align:left;color:var(--ok)" data-act="wear-open" data-v="${esc(b.id)}">✓ ${esc(wearTxt(c.wear[b.id]))}</button>` : `<button class="linkbtn tiny" style="padding:0;text-align:left" data-act="wear-open" data-v="${esc(b.id)}">+ Как носилось?</button>`) : ""}</span>
       <b class="small">${rub(b.total)}</b></div>${S.wearEd && S.wearEd.id === b.id ? wearEditor(c, b) : ""}`; }).join("")}</div>` : `<div class="empty">Визитов пока нет.</div>`}
   <button class="btn" data-act="cl-book" data-v="${esc(c.key)}">Записать ${c.visits ? "снова" : "клиента"}</button>`;
+}
+/* ---------- customer's own account (found by phone number) ---------- */
+const CL_ACCT = {};   // phone digits → "load" | null | [accounts]
+function acctBlock(c) {
+  const n = phoneN(c.phone); if (n.length < 7) return "";
+  if (!(n in CL_ACCT)) {
+    CL_ACCT[n] = "load";
+    getDocs(query(SC("accounts"), where("phoneN", "==", n))).then(q => { CL_ACCT[n] = q.docs.map(d => Object.assign({ uid: d.id }, d.data())).sort((a, b) => (b.created || 0) - (a.created || 0)); renderSoon(true); })
+      .catch(() => { CL_ACCT[n] = null; });
+    return "";
+  }
+  const l = CL_ACCT[n]; if (!Array.isArray(l) || !l.length) return "";
+  const a = l[0], seen = c.list.filter(b => b.cuid === a.uid).length, add = c.list.filter(b => b.cuid !== a.uid).length;
+  const zap = k => plural(k, ["запись", "записи", "записей"]);
+  return `<div class="card stack acct-card" style="gap:8px">
+    <div style="display:flex;gap:8px;align-items:center"><span class="acct-ok">${ICON.check}</span><b style="min-width:0;overflow:hidden;text-overflow:ellipsis">Есть аккаунт: ${esc(a.email || "")}</b></div>
+    <span class="small muted">${add ? `Клиент видит у себя ${seen} ${zap(seen)} из ${c.list.length}. ${add} ${zap(add)} ${add === 1 ? "внесена" : "внесены"} без аккаунта — добавьте в историю клиента.` : "Клиент видит у себя все свои записи."}${l.length > 1 ? ` С этим номером ещё ${l.length - 1} ${plural(l.length - 1, ["аккаунт", "аккаунта", "аккаунтов"])} — проверьте email.` : ""}</span>
+    ${add ? `<button class="btn sm" data-act="cl-link" data-v="${esc(c.key)}">Добавить ${add} ${zap(add)} в аккаунт клиента</button>` : ""}
+  </div>`;
+}
+async function clLink(key) {
+  const c = clientList().find(x => x.key === key); if (!c) return;
+  const l = CL_ACCT[phoneN(c.phone)]; if (!Array.isArray(l) || !l.length) return;
+  const uid = l[0].uid, todo = c.list.filter(b => b.cuid !== uid && b.id);
+  try {
+    for (let i = 0; i < todo.length; i += 400) {
+      const bt = writeBatch(db); todo.slice(i, i + 400).forEach(b => bt.update(SD("bookings", b.id), { cuid: uid })); await bt.commit();
+    }
+    todo.forEach(b => { b.cuid = uid; }); toast("Записи добавлены в аккаунт клиента");
+  } catch (e) { toast(errText(e)); }
+  render(true);
 }
 /* ---------- customer history: filters + who did what ---------- */
 const isFutB = b => b.status !== "cancelled" && (b.date > todayKey() || (b.date === todayKey() && b.start + b.dur > nowMin()));
@@ -1698,7 +1781,7 @@ function bookingCard(b) {
   return `<div class="card stack">
     <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start">
       <div class="stack" style="gap:4px;min-width:0"><span class="when">${esc(shortDate(b.date))} · ${hm(b.start)}</span>
-        <b style="font-size:16px">${esc(svcs)}</b><span class="small muted">${esc(SET.name)} · ${esc(artistName(b.artist))}</span></div>
+        <b style="font-size:16px">${esc(svcs)}</b><span class="small muted">${esc(SET.name)} · ${esc(artistName(b.artist))}${b.total ? " · " + rub(b.total) : ""}</span></div>
       ${statusPill(b)}</div>
     ${canCancel ? salonMsgButtons(b) : ""}
     ${isDone(b) ? (REVIEWS.some(r => r.id === b.id)
@@ -1719,13 +1802,77 @@ function vBookings() {
   const past = mine.filter(b => b.date < tk || b.status === "cancelled").sort((a, b) => sortKey(b).localeCompare(sortKey(a)));
   const list = S.bookTab === "upcoming" ? up : past;
   const first = (CATS.find(c => SET.services.some(s => s.cat === c.id)) || CATS[0]).id;
-  return `<h1 class="h1" style="font-size:26px">Мои записи</h1>
+  const acc = custOk() && CUST;
+  return `${acc ? custHead(mine, tk) : `<h1 class="h1" style="font-size:26px">Мои записи</h1>`}
+  ${custBox()}
   ${S.lastBooked ? `<div class="notice" role="status"><div class="dot">${ICON.check}</div><div><b>Вы записаны!</b><div class="small">${S.lastBooked === "pending" ? "Салон скоро подтвердит запись. Статус обновится здесь." : "Запись подтверждена. Ждём вас!"} Можно также отправить запись салону в WhatsApp, Telegram или по SMS — кнопки ниже.</div></div></div>` : ""}
   ${remindCard()}
   <div class="seg" role="group" aria-label="Показать"><button data-act="btab" data-v="upcoming" aria-pressed="${S.bookTab === "upcoming"}">Предстоящие</button><button data-act="btab" data-v="past" aria-pressed="${S.bookTab === "past"}">Прошедшие и отменённые</button></div>
   <div class="list">${list.length ? list.map(bookingCard).join("") : `<div class="empty">${S.bookTab === "upcoming" ? "Предстоящих записей пока нет." : "Здесь пока ничего нет."}</div>`}</div>
-  <p class="tiny muted">Записи сохраняются на этом телефоне. Если вы записывались с другого телефона, они будут видны там.</p>
-  <button class="btn ghost" data-act="cat" data-v="${esc(first)}">${ICON.plus}Новая запись</button>`;
+  ${acc ? `<p class="tiny muted" style="margin:0">Аккаунт: <b>${esc(USER.email || "")}</b> — вся история видна на любом телефоне после входа. <button class="linkbtn tiny" data-act="cu-logout">Выйти</button></p>`
+    : `<p class="tiny muted">Записи сохраняются на этом телефоне. Если вы записывались с другого телефона, они будут видны там.</p>`}
+  <button class="btn ghost" data-act="cat" data-v="${esc(first)}">${ICON.plus}${acc ? "Записаться снова" : "Новая запись"}</button>`;
+}
+function custHead(mine, tk) {
+  const done = mine.filter(b => b.status !== "cancelled" && b.date < tk).sort((a, b) => (b.date + hm(b.start)).localeCompare(a.date + hm(a.start)));
+  const cnt = {}; done.forEach(b => { cnt[b.artist] = (cnt[b.artist] || 0) + 1; });
+  const fav = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a])[0];
+  const first = String(CUST.name || "").trim().split(/\s+/)[0];
+  return `<h1 class="h1" style="font-size:26px">Здравствуйте${first ? ", " + esc(first) : ""}!</h1>
+  <div class="stat3"><div class="card"><b>${done.length}</b><span class="tiny muted">${plural(done.length, ["визит", "визита", "визитов"])}</span></div>
+    <div class="card"><b>${done[0] ? (d => d.getDate() + " " + MONG[d.getMonth()].slice(0, 3))(new Date(done[0].date + "T12:00")) : "—"}</b><span class="tiny muted">последний</span></div>
+    <div class="card"><b>${fav ? esc(artistName(fav)) : "—"}</b><span class="tiny muted">ваш мастер</span></div></div>`;
+}
+// «Мои записи»: offer an account / ask to confirm the email / finish the profile
+function custBox() {
+  if (USER && !isCust()) return "";   // staff phone — nothing to offer
+  if (!USER) return `<div class="cust-box"><b>Вся история на любом телефоне</b>
+    <span class="small">Создайте аккаунт по email — все ваши записи, визиты и цены сохранятся, даже если смените телефон.</span>
+    <button class="btn" data-act="cu-mode" data-v="reg">Создать аккаунт</button>
+    <span class="small" style="text-align:center">Уже есть аккаунт? <button class="linkbtn" data-act="cu-mode" data-v="login">Войти</button></span></div>`;
+  if (!USER.emailVerified) return `<div class="cust-box"><b>Подтвердите email</b>
+    <span class="small">Мы отправили ссылку на <b>${esc(USER.email || "")}</b>. Нажмите на неё — и аккаунт заработает.</span>
+    <button class="btn" data-act="cu-mode" data-v="verify">Я подтвердил(а)</button></div>`;
+  if (!custLoaded) return "";
+  if (!CUST) { const C = S.cust;
+    return `<div class="cust-box"><b>Последний шаг: ваше имя и телефон</b>
+    <span class="small">По номеру телефона салон найдёт ваши записи.</span>
+    ${fld("cuName", "Имя и фамилия", C.name || S.form.name || "", 'maxlength="60" autocomplete="name"')}
+    ${fld("cuPhone", "Телефон", C.phone || S.form.phone || "", 'type="tel" inputmode="tel" maxlength="25" autocomplete="tel"')}
+    ${C.err ? `<div class="err-box" role="alert">${esc(C.err)}</div>` : ""}
+    <button class="btn" data-act="cu-prof">Сохранить</button></div>`; }
+  return "";
+}
+function vAcct() {
+  const C = S.cust, m = C.mode;
+  if (m === "verify") return `${header("", "", "bookings")}
+  <div class="stack" style="align-items:center;text-align:center;gap:12px;padding-top:20px">
+    <div class="cust-ico">${ICON.mail || "✉"}</div>
+    <h1 class="h1" style="font-size:26px;margin:0">Проверьте почту</h1>
+    <p class="small muted" style="margin:0">Мы отправили ссылку на <b>${esc(USER ? USER.email : C.email)}</b>.<br>Откройте письмо и нажмите на ссылку — аккаунт заработает.</p>
+    <p class="tiny muted" style="margin:0">Нет письма? Загляните в «Спам».</p></div>
+  ${C.err ? `<div class="err-box" role="alert">${esc(C.err)}</div>` : ""}
+  ${C.info ? `<div class="small" role="status" style="color:var(--ok);text-align:center">${esc(C.info)}</div>` : ""}
+  <button class="btn" data-act="cu-verified" ${C.busy ? "disabled" : ""}>Я подтвердил(а)</button>
+  <button class="linkbtn" data-act="cu-resend" style="align-self:center">Отправить письмо ещё раз</button>
+  <button class="linkbtn tiny" data-act="cu-logout" style="align-self:center">Выйти</button>`;
+  const reg = m === "reg";
+  const bad = (ok) => C.tried && !ok ? " bad" : "";
+  return `${header("", "", "bookings")}
+  <h1 class="h1" style="font-size:26px;margin:0">${reg ? "Создать аккаунт" : "Войти"}</h1>
+  <p class="small muted" style="margin:0">${reg ? "Бесплатно. Нужен только email." : "Ваша история записей — на любом телефоне."}</p>
+  <form id="custForm" class="stack" novalidate>
+    ${reg ? fld("cuName", "Имя и фамилия", C.name, 'maxlength="60" autocomplete="name"') + fld("cuPhone", "Телефон", C.phone, 'type="tel" inputmode="tel" maxlength="25" autocomplete="tel"') : ""}
+    ${fld("cuEmail", "Email", C.email, 'type="email" inputmode="email" autocomplete="username"')}
+    ${pwField("cuPw", reg ? "Пароль (не короче 6 символов)" : "Пароль", C.pw, reg ? "new-password" : "current-password")}
+    ${reg ? `<label class="consent-row${bad(C.agree)}" for="cuAgree"><input type="checkbox" id="cuAgree" ${C.agree ? "checked" : ""}>
+      <span>Я даю <button type="button" class="linkbtn" data-act="pd-open" data-v="consent">согласие на обработку персональных данных</button></span></label>` : ""}
+    ${C.err ? `<div class="err-box" role="alert">${esc(C.err)}</div>` : ""}
+    ${C.info ? `<div class="small" role="status" style="color:var(--ok)">${esc(C.info)}</div>` : ""}
+    <button class="btn" type="submit" ${C.busy ? "disabled" : ""}>${C.busy ? "Подождите…" : reg ? "Создать аккаунт" : "Войти"}</button>
+  </form>
+  <span class="small muted" style="text-align:center">${reg ? `Уже есть аккаунт? <button class="linkbtn" data-act="cu-mode" data-v="login">Войти</button>`
+    : `Нет аккаунта? <button class="linkbtn" data-act="cu-mode" data-v="reg">Создать</button> · <button class="linkbtn" data-act="cu-forgot">Забыли пароль?</button>`}</span>`;
 }
 /* ---------- reviews ---------- */
 const revOf = id => REVIEWS.filter(r => r.artist === id);
@@ -2872,6 +3019,7 @@ function refreshChrome() {
 
 function render(keepScroll) {
   if (S.mode === "owner" && USER && ROLE && lsGet(STAFF_KEY, "") !== (SID || "main")) lsSet(STAFF_KEY, SID || "main");
+  if (S.mode === "client" && custOk()) startCust(); else if (custFor && !(USER && USER.uid === custFor && custOk())) stopCust();
   applyTheme();
   topBar();
   let html = "", b = "";
@@ -2886,6 +3034,7 @@ function render(keepScroll) {
       case "time": html = vTime(); b = barTime(); break;
       case "details": html = vDetails(); b = barDetails(); break;
       case "bookings": html = vBookings(); b = clientTabs(); break;
+      case "acct": html = vAcct(); break;
       case "master": html = vMaster(); b = barMaster(); break;
       case "done": html = vDone(); b = barDone(); break;
       case "gallery": html = vGallery(); b = barGallery(); break;
@@ -3223,6 +3372,26 @@ document.addEventListener("click", async e => {
     case "verified": verified(); break;
     case "resend": resend(); break;
     case "recheck": resolveRole(auth.currentUser); break;
+    case "cu-mode": {
+      const C = S.cust; Object.assign(C, { mode: v, err: "", info: "", tried: false, busy: false });
+      if (!C.name) C.name = fullName(S.form.name || "", S.form.surname || "").trim(); if (!C.phone) C.phone = S.form.phone || "";
+      go("acct"); window.scrollTo(0, 0); break; }
+    case "cu-verified": custVerified(); break;
+    case "cu-resend": { const C = S.cust; C.err = ""; C.info = "";
+      try { await sendEmailVerification(auth.currentUser); C.info = "Письмо отправлено ещё раз."; }
+      catch (er) { C.err = /too-many-requests/.test(er && er.code || "") ? "Письмо уже отправлено. Подождите пару минут." : "Не удалось отправить письмо. Попробуйте позже."; }
+      render(true); break; }
+    case "cu-forgot": { const C = S.cust; C.err = ""; C.info = "";
+      if (!C.email.trim()) { C.err = "Сначала введите email."; render(true); break; }
+      try { await sendPasswordResetEmail(auth, C.email.trim()); C.info = "Письмо для смены пароля отправлено на " + C.email.trim() + "."; } catch (er) { C.err = authErr(er); }
+      render(true); break; }
+    case "cu-logout": stopCust(); await signOut(auth); Object.assign(S.cust, { mode: "login", pw: "", err: "", info: "" }); go("bookings"); break;
+    case "cu-prof": { const C = S.cust; C.err = "";
+      const nm = (C.name || S.form.name || "").trim(), ph = C.phone || S.form.phone || "";
+      if (!nm || phoneN(ph).length < 7) { C.err = "Укажите имя и телефон."; render(true); break; }
+      if (!(await saveCust(nm, ph))) C.err = "Не удалось сохранить. Проверьте интернет.";
+      render(true); break; }
+    case "cl-link": clLink(v); break;
     case "logout": lsSet(STAFF_KEY, ""); S.draft = null; S.dirty = false; S.login = { email: "", pw: "", err: "", busy: false, info: "", mode: "login" }; S.pwShow = {}; await signOut(auth); location.hash = "#owner"; break;
     case "install": if (S.installEvt) { S.installEvt.prompt(); try { await S.installEvt.userChoice; } catch (er) {} S.installEvt = null; render(true); } break;
     case "hide-install": S.hideInstall = true; lsSet("nb-install-hide", true); render(true); break;
@@ -3278,6 +3447,11 @@ document.addEventListener("input", e => {
   else if (S.mb && t.id === "mbNote") S.mb.note = t.value;
   else if (t.id === "revEditText" && S.revEdit) S.revEdit.text = t.value;
   else if (t.id === "lEmail") S.login.email = t.value;
+  else if (t.id === "cuName") S.cust.name = t.value;
+  else if (t.id === "cuPhone") S.cust.phone = t.value;
+  else if (t.id === "cuEmail") S.cust.email = t.value;
+  else if (t.id === "cuPw") S.cust.pw = t.value;
+  else if (t.id === "cuAgree") S.cust.agree = t.checked;
   else if (t.id === "lPw") S.login.pw = t.value;
   else if (t.id === "wTitle" && S.workDraft) S.workDraft.title = t.value;
   else if (t.dataset.d && S.draft) {
@@ -3350,6 +3524,7 @@ document.addEventListener("change", async e => {
 document.addEventListener("submit", e => {
   e.preventDefault();
   if (e.target.id === "loginForm") { if (S.login.mode === "register") register(); else login(); }
+  if (e.target.id === "custForm") { if (S.cust.mode === "reg") custRegister(); else custLogin(); }
 });
 
 /* photo picker lives outside the app screen, so live updates can't remove it while the gallery is open */
@@ -3493,7 +3668,8 @@ async function book() {
     name: fullName(f.name, f.surname), phone: f.phone.trim().slice(0, 25), note: f.note.trim().slice(0, 250),
     status: SET.autoConfirm === false ? "pending" : "confirmed", created: now, updated: now, ...(chair ? { chair: true } : {}),
     consent: PD_VER + " " + new Date(now).toISOString().slice(0, 16),   // proof of the separate consent (152-ФЗ)
-    ...(LOG_ON ? { log: [logLine("new", S.moveFrom ? "онлайн, перенос" : "онлайн")] } : {})
+    ...(LOG_ON ? { log: [logLine("new", S.moveFrom ? "онлайн, перенос" : "онлайн")] } : {}),
+    ...(custOk() && CUST ? { cuid: USER.uid } : {})
   };
   S.saving = true; render(true);
   const save = async (claims = true) => {
@@ -3527,7 +3703,8 @@ async function book() {
       try { await trySave(false); } catch (e2) {
         if (!denied(e2)) throw e2;
         let ok = false;
-        if (data.log) { delete data.log; LOG_ON = false; data.status = SET.autoConfirm === false ? "pending" : "confirmed"; try { await trySave(false); ok = true; } catch (e3) { if (!denied(e3)) throw e3; } }
+        if (data.cuid) { delete data.cuid; data.status = SET.autoConfirm === false ? "pending" : "confirmed"; try { await trySave(false); ok = true; } catch (e4) { if (!denied(e4)) throw e4; } }
+        if (!ok && data.log) { delete data.log; LOG_ON = false; data.status = SET.autoConfirm === false ? "pending" : "confirmed"; try { await trySave(false); ok = true; } catch (e3) { if (!denied(e3)) throw e3; } }
         if (!ok) { delete data.consent; data.status = SET.autoConfirm === false ? "pending" : "confirmed"; await trySave(false); } }
     }
   } catch (err) {
@@ -3708,6 +3885,46 @@ async function register() {
     L.pw = ""; L.mode = "login"; S.view = "journal";
   } catch (e) { L.err = regErr(e); }
   L.busy = false; render(true);
+}
+async function custRegister() {
+  const C = S.cust; C.err = ""; C.info = ""; C.tried = true;
+  const email = C.email.trim().toLowerCase();
+  if (!C.name.trim() || phoneN(C.phone).length < 7) { C.err = "Укажите имя и телефон."; render(true); return; }
+  if (!email || !C.pw) { C.err = "Введите email и пароль."; render(true); return; }
+  if (C.pw.length < 6) { C.err = "Пароль должен быть не короче 6 символов."; render(true); return; }
+  if (!C.agree) { C.err = "Отметьте согласие на обработку персональных данных."; render(true); return; }
+  C.busy = true; render(true);
+  try {
+    lsSet("nb-cust-pend", { email, name: C.name.trim(), phone: C.phone.trim() });
+    const cred = await createUserWithEmailAndPassword(auth, email, C.pw);
+    try { await sendEmailVerification(cred.user); } catch (e) {}
+    C.pw = ""; C.mode = "verify"; C.tried = false;
+  } catch (e) { C.err = regErr(e); }
+  C.busy = false; render(true);
+}
+async function custLogin() {
+  const C = S.cust; C.err = ""; C.info = "";
+  if (!C.email.trim() || !C.pw) { C.err = "Введите email и пароль."; render(true); return; }
+  C.busy = true; render(true);
+  try {
+    const cred = await signInWithEmailAndPassword(auth, C.email.trim(), C.pw); C.pw = "";
+    if (cred && cred.user && !cred.user.emailVerified) C.mode = "verify"; else { C.busy = false; go("bookings"); return; }
+  } catch (e) { C.err = authErr(e); }
+  C.busy = false; render(true);
+}
+async function custVerified() {
+  const C = S.cust, u = auth.currentUser; C.err = ""; C.info = "";
+  if (!u) { C.mode = "login"; render(true); return; }
+  C.busy = true; render(true);
+  try {
+    await reload(u);
+    if (auth.currentUser.emailVerified) {
+      await auth.currentUser.getIdToken(true); USER = auth.currentUser; C.busy = false;
+      await resolveRole(auth.currentUser); go("bookings"); toast("Аккаунт готов"); return;
+    }
+    C.err = "Email ещё не подтверждён. Нажмите ссылку в письме и попробуйте снова.";
+  } catch (e) { C.err = "Нет соединения. Попробуйте ещё раз."; }
+  C.busy = false; render(true);
 }
 async function verified() {
   const L = S.login, u = auth.currentUser;

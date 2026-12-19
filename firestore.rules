@@ -29,6 +29,20 @@ service cloud.firestore {
       return request.auth != null && request.auth.token.get('email_verified', false) == true
         ? request.auth.token.get('email', '') : '';
     }
+    // Клиент с подтверждённым email (аккаунт клиента) — его uid, иначе ''
+    function custUid() {
+      return request.auth != null && request.auth.token.get('email_verified', false) == true ? request.auth.uid : '';
+    }
+    function custProfileOk(uid) {
+      let d = request.resource.data;
+      return custUid() == uid
+        && d.keys().hasOnly(['name','phone','phoneN','email','created','updated'])
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 60
+        && d.phone is string && d.phone.size() <= 25
+        && d.phoneN is string && d.phoneN.size() <= 10
+        && d.email == request.auth.token.get('email', '').lower()
+        && d.created is int && d.updated is int;
+    }
     function myArtist() {
       return staffEmail() == '' ? ''
         : get(/databases/$(database)/documents/private/staff).data.get('map', {}).get(staffEmail(), '');
@@ -51,11 +65,12 @@ service cloud.firestore {
       // Клиент открывает свою запись только по её секретному номеру.
       // Список: владелец — все записи, мастер — только свои.
       allow get: if true;
-      allow list: if mainOwner() || (myArtist() != '' && (resource.data.artist == myArtist() || get(/databases/$(database)/documents/settings/salon).data.get('shareView', false) == true));
+      allow list: if (custUid() != '' && resource.data.cuid == custUid()) || mainOwner() || (myArtist() != '' && (resource.data.artist == myArtist() || get(/databases/$(database)/documents/settings/salon).data.get('shareView', false) == true));
 
       allow create: if
-        request.resource.data.keys().hasOnly(['date','start','dur','artist','anyArtist','services','serviceNames','total','name','phone','note','status','created','updated','chair','consent','log'])
+        request.resource.data.keys().hasOnly(['date','start','dur','artist','anyArtist','services','serviceNames','total','name','phone','note','status','created','updated','chair','consent','log','cuid'])
         && request.resource.data.get('log', []) is list && request.resource.data.get('log', []).size() <= 40
+        && (!request.resource.data.keys().hasAny(['cuid']) || (custUid() != '' && request.resource.data.cuid == custUid()))
           && (!request.resource.data.keys().hasAny(['consent']) || (request.resource.data.consent is string && request.resource.data.consent.size() <= 40))
         && request.resource.data.get('chair', false) is bool
         && (request.resource.data.status == 'pending'
@@ -75,6 +90,8 @@ service cloud.firestore {
 
       // Владелец меняет что угодно; клиент может только отменить; мастер — подтвердить или отменить свою запись
       allow update: if mainOwner()
+        || (custUid() != '' && resource.data.get('cuid', '') == '' && request.resource.data.cuid == custUid()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cuid']))
         || (
           resource.data.status != 'cancelled'
           && request.resource.data.status == 'cancelled'
@@ -84,7 +101,8 @@ service cloud.firestore {
         || (
           myArtist() != ''
           && (resource.data.artist == myArtist() || (get(/databases/$(database)/documents/settings/salon).data.get('shareView', false) == true && get(/databases/$(database)/documents/settings/salon).data.get('shareEdit', false) == true))
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updated','date','start','dur','artist','anyArtist','services','serviceNames','total','chair','log'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updated','date','start','dur','artist','anyArtist','services','serviceNames','total','chair','log','cuid'])
+          && request.resource.data.get('cuid', '') is string
           && request.resource.data.get('log', []) is list && request.resource.data.get('log', []).size() <= 40
           && request.resource.data.status in ['pending', 'confirmed', 'cancelled']
           && (request.resource.data.artist == resource.data.artist || (get(/databases/$(database)/documents/settings/salon).data.get('shareView', false) == true && get(/databases/$(database)/documents/settings/salon).data.get('shareEdit', false) == true))
@@ -154,6 +172,13 @@ service cloud.firestore {
       allow create: if claimOk(cid);
       allow update: if claimOk(cid) && claimStale(resource.data);
       allow delete: if mainOwner();
+    }
+    // Аккаунты клиентов: клиент видит и меняет только свой; салон ищет аккаунт по телефону
+    match /accounts/{uid} {
+      allow get: if custUid() == uid || mainOwner() || myArtist() != '';
+      allow list: if mainOwner() || myArtist() != '';
+      allow create, update: if custProfileOk(uid);
+      allow delete: if custUid() == uid || mainOwner();
     }
     match /clients/{id} {
       allow read, delete: if mainOwner() || myArtist() != '';
@@ -285,11 +310,12 @@ service cloud.firestore {
         // Клиент открывает свою запись только по её секретному номеру.
         // Список: владелец — все записи, мастер — только свои.
         allow get: if true;
-        allow list: if sOwner() || (sArtist() != '' && (resource.data.artist == sArtist() || get(/databases/$(database)/documents/salons/$(sid)/settings/salon).data.get('shareView', false) == true));
+        allow list: if (custUid() != '' && resource.data.cuid == custUid()) || sOwner() || (sArtist() != '' && (resource.data.artist == sArtist() || get(/databases/$(database)/documents/salons/$(sid)/settings/salon).data.get('shareView', false) == true));
 
         allow create: if sActive()
-          && request.resource.data.keys().hasOnly(['date','start','dur','artist','anyArtist','services','serviceNames','total','name','phone','note','status','created','updated','chair','consent','log'])
+          && request.resource.data.keys().hasOnly(['date','start','dur','artist','anyArtist','services','serviceNames','total','name','phone','note','status','created','updated','chair','consent','log','cuid'])
         && request.resource.data.get('log', []) is list && request.resource.data.get('log', []).size() <= 40
+        && (!request.resource.data.keys().hasAny(['cuid']) || (custUid() != '' && request.resource.data.cuid == custUid()))
           && (!request.resource.data.keys().hasAny(['consent']) || (request.resource.data.consent is string && request.resource.data.consent.size() <= 40))
           && request.resource.data.get('chair', false) is bool
           && (request.resource.data.status == 'pending'
@@ -309,6 +335,8 @@ service cloud.firestore {
 
         // Владелец меняет что угодно; клиент может только отменить; мастер — подтвердить или отменить свою запись
         allow update: if sOwner()
+          || (custUid() != '' && resource.data.get('cuid', '') == '' && request.resource.data.cuid == custUid()
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cuid']))
           || (
             resource.data.status != 'cancelled'
             && request.resource.data.status == 'cancelled'
@@ -318,7 +346,8 @@ service cloud.firestore {
           || (
             sArtist() != ''
             && (resource.data.artist == sArtist() || (get(/databases/$(database)/documents/salons/$(sid)/settings/salon).data.get('shareView', false) == true && get(/databases/$(database)/documents/salons/$(sid)/settings/salon).data.get('shareEdit', false) == true))
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updated','date','start','dur','artist','anyArtist','services','serviceNames','total','chair','log'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updated','date','start','dur','artist','anyArtist','services','serviceNames','total','chair','log','cuid'])
+          && request.resource.data.get('cuid', '') is string
           && request.resource.data.get('log', []) is list && request.resource.data.get('log', []).size() <= 40
             && request.resource.data.status in ['pending', 'confirmed', 'cancelled']
             && (request.resource.data.artist == resource.data.artist || (get(/databases/$(database)/documents/salons/$(sid)/settings/salon).data.get('shareView', false) == true && get(/databases/$(database)/documents/salons/$(sid)/settings/salon).data.get('shareEdit', false) == true))
@@ -388,6 +417,12 @@ service cloud.firestore {
         allow create: if claimOk(cid);
         allow update: if claimOk(cid) && claimStale(resource.data);
         allow delete: if sOwner();
+      }
+      match /accounts/{uid} {
+        allow get: if custUid() == uid || sOwner() || sArtist() != '';
+        allow list: if sOwner() || sArtist() != '';
+        allow create, update: if custProfileOk(uid);
+        allow delete: if custUid() == uid || sOwner();
       }
       match /clients/{id} {
         allow read, delete: if sOwner() || sArtist() != '';

@@ -407,3 +407,9 @@ textarea{font:inherit;font-size:16px;border:1px solid var(--line2);border-radius
 .dual-card{background:#2B1F3A;color:#fff;border-color:#2B1F3A}
 .dual-card .btn{background:#fff;color:#2B1F3A}
 .dual-card .tiny,.dual-card .small{color:#E6DEF5}
+
+/* customer account */
+.cust-box{display:flex;flex-direction:column;gap:8px;padding:14px;border-radius:16px;background:var(--accent-soft);color:var(--accent-text)}
+.cust-box .btn{margin:0}
+.cust-ico{width:84px;height:84px;border-radius:42px;background:var(--accent-soft, #F1DCE3);color:var(--accent);display:flex;align-items:center;justify-content:center}
+.acct-ok{width:22px;height:22px;border-radius:11px;background:#E3F1E8;color:#2F7A4F;display:flex;align-items:center;justify-content:center;flex-shrink:0}
