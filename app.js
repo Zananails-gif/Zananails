@@ -188,6 +188,7 @@ const isRealOwner = () => !!USER && ((!!OWNER_UID && USER.uid === OWNER_UID) || 
 const isAdmin = () => isRealOwner() || (!!USER && adminAllFlag);
 let JDAY = [], PENDING = [], RECENT = [];
 let ROLE = null, MY_ARTIST = null, needVerify = false, noStaff = false, roleChecking = false;
+let DUAL_ART = "", DUAL_REAL = false;   // set when the signed-in person is both an administrator and a master
 let STAFF = {}, MASTER_ALL = [];
 let PUB_WORKS = [], ALL_WORKS = [], FULL = {}, REPORT = null, NEWB = [], AVATARS = {}, REVIEWS = [], ARTIST_AHEAD = {};
 const NEW_WINDOW = 2 * 24 * 3600 * 1000;
@@ -488,10 +489,23 @@ function notifyNew(before) {
 // Who is logged in: the owner (by UID), a master (email added by the owner), or nobody allowed.
 async function resolveRole(user) {
   stopWatches();
-  ROLE = null; MY_ARTIST = null; needVerify = false; noStaff = false; ownerDenied = false; roleChecking = false; hiddenAdmin = false; adminAllFlag = false;
+  ROLE = null; MY_ARTIST = null; needVerify = false; noStaff = false; ownerDenied = false; roleChecking = false; hiddenAdmin = false; adminAllFlag = false; DUAL_ART = "";
   if (!user) { renderSoon(true); return; }
+  // an administrator who is also a master can work in either section; the choice is remembered on this phone
+  const ownerOrDual = async realOwner => {
+    let art = "";
+    try { const st = await getDocFromServer(staffRef); art = st.exists() ? ((st.data().map || {})[(user.email || "").toLowerCase()] || "") : ""; } catch (e) {}
+    if (art && !(SET && SET.artists && SET.artists.some(a => a.id === art)) && SET) art = "";
+    DUAL_ART = art; DUAL_REAL = realOwner;
+    const pref = lsGet("nb-mode-" + user.uid, realOwner ? "admin" : "master");
+    roleChecking = false;
+    if (art && pref === "master") { ROLE = "master"; MY_ARTIST = art; startMasterWatch(); }
+    else { ROLE = "owner"; startOwnerWatch(); maybeCreateDefaults(); }
+    renderSoon(true);
+  };
   if (!OWNER_UID || user.uid === OWNER_UID) {
-    ROLE = "owner"; startOwnerWatch(); maybeCreateDefaults(); renderSoon(true); return;
+    if (!OWNER_UID) { ROLE = "owner"; startOwnerWatch(); maybeCreateDefaults(); renderSoon(true); return; }
+    await ownerOrDual(true); return;
   }
   if (!user.emailVerified) { needVerify = true; renderSoon(true); return; }
   roleChecking = true; renderSoon(true);
@@ -501,13 +515,13 @@ async function resolveRole(user) {
   const em = (user.email || "").toLowerCase();
   for (const [id, all] of [[em + "|*", true], [em + "|" + SALON_KEY, false]]) {
     try { const a = await getDocFromServer(doc(db, "admins", id));
-      if (a.exists()) { adminAllFlag = all; ROLE = "owner"; roleChecking = false; startOwnerWatch(); maybeCreateDefaults(); renderSoon(true); return; } } catch (e) {}
+      if (a.exists()) { adminAllFlag = all; await ownerOrDual(false); return; } } catch (e) {}
   }
   if (SID) {
     try {
       const ps = await getDocFromServer(doc(db, "salonsPrivate", SID));
       if (ps.exists() && String(ps.data().ownerEmail || "").toLowerCase() === (user.email || "").toLowerCase()) {
-        ROLE = "owner"; roleChecking = false; startOwnerWatch(); maybeCreateDefaults(); renderSoon(true); return;
+        await ownerOrDual(true); return;
       }
     } catch (e) { /* not this salon's owner */ }
   }
@@ -1071,7 +1085,7 @@ const PUSH_URL = "https://nailbook-push.gienkidzas.workers.dev";
 const VAPID_PUBLIC = "BLWFGbpnQc4v8oqU6RKmRtGnij9GSw62RHgJKYH6yMMHJECykAyPYM7IWxydXAMAnvnasGh7tU-eGFNAsdsQvoc";
 const SALON_KEY = SID || "main";
 const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
-const notifPrefs = () => Object.assign({ nb: true, cn: true, am: true, snd: true }, lsGet("nb-notif-prefs", {}));
+const notifPrefs = () => { const p = Object.assign({ nb: true, cn: true, am: true, snd: true, mine: !DUAL_REAL }, lsGet("nb-notif-prefs", {})); p.mine = !!DUAL_ART && !!p.mine; return p; };
 let pushSub = null, pushReady = false;
 let BACKUP_AT = 0;
 function pushPost(path, body) {
@@ -1165,6 +1179,7 @@ function vNotif() {
     ${row("cn", "Отмены", "Клиент отменил запись")}
     ${row("am", "Утро: записи на сегодня", "В 8:00 — сколько клиентов сегодня")}
     ${row("snd", "Звук в открытом приложении", "Сигнал и вибрация, когда приложение на экране")}
+    ${DUAL_ART ? row("mine", "Только мои записи", "Новые записи, отмены и утро — только ваши клиенты, даже в режиме администратора") : ""}
   </div>
   ${on && sup ? `<button class="btn ghost" data-act="push-test">Проверить — отправить тестовое уведомление</button>
     <button class="linkbtn" style="align-self:center;color:var(--bad)" data-act="push-off">Выключить уведомления на этом телефоне</button>` : ""}
@@ -1379,10 +1394,10 @@ function logoHTML(cls) {
   return `<div class="${cls}" aria-hidden="true">${esc((n || "N").trim().charAt(0).toUpperCase())}</div>`;
 }
 function topBar() {
-  const sub = S.mode === "owner" ? (ROLE === "master" ? "Кабинет мастера" : "Кабинет салона") : "Онлайн-запись";
+  const sub = S.mode === "owner" ? (ROLE === "master" ? "Кабинет мастера" + (DUAL_ART ? " · " + artistName(MY_ARTIST) : "") : DUAL_ART ? "Администратор · " + artistName(DUAL_ART) : "Кабинет салона") : "Онлайн-запись";
   const sw = S.mode === "owner" && isAdmin() && ROLE === "owner";
   const checks = sw ? SALONS.filter(m => m.payClaim).length : 0;
-  top.innerHTML = `${logoHTML("logo")}${sw ? `<button class="name name-btn" data-act="go" data-v="salons" aria-label="Мои салоны"><b>${esc(SET ? SET.name : "Онлайн-запись")} ▾</b><span>${sub}${checks ? " · оплат к проверке: " + checks : ""}</span></button>` : `<div class="name"><b>${esc(SET ? SET.name : "Онлайн-запись")}</b><span>${sub}</span></div>`}`;
+  top.innerHTML = `${logoHTML("logo")}${sw ? `<button class="name name-btn" data-act="go" data-v="salons" aria-label="Мои салоны"><b>${esc(SET ? SET.name : "Онлайн-запись")} ▾</b><span>${sub}${checks ? " · оплат к проверке: " + checks : ""}</span></button>` : `<div class="name"><b>${esc(SET ? SET.name : "Онлайн-запись")}</b><span>${sub}</span></div>`}${S.mode === "owner" && DUAL_ART && ROLE ? `<button class="role-pill${ROLE === "master" ? "" : " on"}" data-act="role-switch">${ROLE === "master" ? "Администратор" : "Мастер"}</button>` : ""}`;
 }
 function header(step, title, backTo) {
   return `<div class="head"><button class="back" data-act="go" data-v="${backTo}" aria-label="Назад">${ICON.back}</button>
@@ -1896,6 +1911,7 @@ function aheadSelect(id, forOwner) {
 }
 function vMasterAccount() {
   return `<h1 class="h1" style="font-size:26px">Аккаунт</h1>
+  ${dualCard()}
   <button class="card row sub-banner neutral" data-act="go" data-v="notif"><span><b>Уведомления</b><br><span class="tiny muted">${lsGet(lsk("nb-push-on"), false) ? "Включены на этом телефоне" : "Новые записи со звуком"}</span></span><b>›</b></button>
   <div class="card stack">
     <div class="row" style="gap:14px">${avatar(MY_ARTIST, artistName(MY_ARTIST), 72)}
@@ -2532,6 +2548,10 @@ async function saveDesign() {
   S.saving = false; render(true);
 }
 
+const ICON_SHIELD = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/></svg>';
+const dualCard = () => S.mode === "owner" && DUAL_ART && ROLE === "master" ? `<div class="card stack dual-card"><div class="row" style="gap:10px">${ICON_SHIELD}<b>Вы также администратор</b></div>
+  <span class="small">Откройте весь салон: записи всех мастеров, клиентов, отчёты и настройки. Вернуться в свой кабинет можно в любой момент.</span>
+  <button class="btn" data-act="role-switch">Перейти в режим администратора</button><span class="tiny">Приложение запомнит выбор на этом телефоне</span></div>` : "";
 function vSettings() {
   if (!S.draft || !S.dirty) {
     S.draft = clone(SET); S.dirty = false;
@@ -2914,6 +2934,7 @@ function render(keepScroll) {
   // keep sideways-scrolling rows (dates, chips) where the person left them, so a tap doesn't jump back to the start
   const HS = ".days, .chips, .seg";
   const hs = [...main.querySelectorAll(HS)].map(e => e.scrollLeft);
+  if (S.mode === "owner" && DUAL_ART && ROLE === "owner" && USER) html = `<div class="role-strip">${ICON_SHIELD}<span>Режим администратора</span><button data-act="role-switch">Мой кабинет мастера</button></div>` + html;
   main.innerHTML = html; bar.innerHTML = b;
   main.querySelectorAll(HS).forEach((e, i) => { if (hs[i]) e.scrollLeft = hs[i]; });
   // the chosen day must always be visible in the date row
@@ -3020,6 +3041,15 @@ document.addEventListener("click", async e => {
       try { await saveClientCard(key, { name: nm, phone: N.phone.trim().slice(0, 25), note: N.note.trim().slice(0, 1000), created: Date.now() }); toast("Клиент сохранён"); S.saving = false; S.cn = null; S.clKey = key; go("client"); }
       catch (err) { S.saving = false; S.cnErr = errText(err); render(true); } break; }
     case "cl-hf": S.clHf = v; render(true); break;
+    case "role-switch": {
+      if (!USER || !DUAL_ART) break;
+      lsSet("nb-mode-" + USER.uid, ROLE === "master" ? "admin" : "master");
+      S.view = "journal"; S.draft = null; S.dirty = false; window.scrollTo(0, 0);
+      await resolveRole(USER);
+      toast(ROLE === "master" ? "Кабинет мастера" : "Режим администратора");
+      if (pushReady || lsGet(lsk("nb-push-on"), false)) staffPushOn(false);
+      break;
+    }
     case "dz-open": S.dz = null; S.dzCover = undefined; S.dzErr = ""; go("design"); window.scrollTo(0, 0); break;
     case "dz": { const k = el.dataset.k; if (S.dz && k) { S.dz[k] = v; if (k === "tpl") S.dz.accent = ""; } render(true); break; }
     case "dz-reset": S.dz = Object.assign({}, TH_DEF); S.dzCover = ""; render(true); break;

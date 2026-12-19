@@ -398,3 +398,12 @@ textarea{font:inherit;font-size:16px;border:1px solid var(--line2);border-radius
 .dz-ph-empty{width:64px;height:64px;border-radius:12px;background:var(--accent-soft);color:var(--accent);display:flex;align-items:center;justify-content:center;flex-shrink:0}
 .home-cover{height:170px;margin:-16px -16px 0;background-size:cover;background-position:center}
 .card.salon.on-cover{margin-top:-48px;position:relative}
+/* administrator + master switch */
+.role-pill{margin-left:auto;flex-shrink:0;height:36px;padding:0 12px;border-radius:18px;border:0;background:#2B1F3A;color:#fff;font-weight:700;font-size:12px}
+.role-pill.on{background:var(--surface);color:var(--fg);border:1px solid var(--line2)}
+.role-strip{display:flex;align-items:center;gap:8px;margin:-6px 0 0;padding:9px 12px;border-radius:14px;background:#2B1F3A;color:#fff;font-size:13px}
+.role-strip span{flex:1}
+.role-strip button{height:34px;padding:0 12px;border-radius:17px;border:1px solid #6A5A82;background:transparent;color:#fff;font-weight:700;font-size:12px}
+.dual-card{background:#2B1F3A;color:#fff;border-color:#2B1F3A}
+.dual-card .btn{background:#fff;color:#2B1F3A}
+.dual-card .tiny,.dual-card .small{color:#E6DEF5}

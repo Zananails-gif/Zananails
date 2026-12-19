@@ -75,21 +75,23 @@ async function artistName(salon, id) {
 /* ---------------- who is this staff member? ---------------- */
 // The Firebase sign-in token is checked by Firestore itself: reading the salon's staff list only works
 // for the real owner or a real master of that salon.
+// owner/administrator gets the whole salon, unless they are also a master and chose "only my bookings"
+const wholeSalon = s => s.role === "owner" && !(s.artist && s.prefs && s.prefs.mine);
 async function staffRole(salon, token, env) {
   if (!token) return null;
   let claims; try { claims = JSON.parse(new TextDecoder().decode(unb64u(token.split(".")[1]))); } catch (e) { return null; }
   const email = String(claims.email || "").toLowerCase(), verified = claims.email_verified === true, uid = claims.user_id || claims.sub;
   const staff = await fsGet(pfx(salon) + "private/staff", token);
   if (staff.status !== 200 && staff.status !== 404) return null;      // token invalid or not staff of this salon
-  if (uid === OWNER_UID || (verified && env.SUPPORT_EMAIL && email === String(env.SUPPORT_EMAIL).toLowerCase())) return { role: "owner", uid };
+  const artist = verified && staff.data && (staff.data.map || {})[email];   // also a master? (owner/administrator can be one too)
+  if (uid === OWNER_UID || (verified && env.SUPPORT_EMAIL && email === String(env.SUPPORT_EMAIL).toLowerCase())) return { role: "owner", uid, artist: artist || "" };
   if (verified) {   // administrators added by the owner
-    for (const id of [email + "|*", email + "|" + salon]) { const a = await fsGet("admins/" + encodeURIComponent(id), token); if (a.status === 200) return { role: "owner", uid }; }
+    for (const id of [email + "|*", email + "|" + salon]) { const a = await fsGet("admins/" + encodeURIComponent(id), token); if (a.status === 200) return { role: "owner", uid, artist: artist || "" }; }
   }
   if (salon !== "main" && verified) {
     const p = await fsGet("salonsPrivate/" + salon, token);
-    if (p.status === 200 && String(p.data.ownerEmail || "").toLowerCase() === email) return { role: "owner", uid };
+    if (p.status === 200 && String(p.data.ownerEmail || "").toLowerCase() === email) return { role: "owner", uid, artist: artist || "" };
   }
-  const artist = verified && staff.data && (staff.data.map || {})[email];
   return artist ? { role: "master", artist, uid } : null;
 }
 
@@ -166,8 +168,8 @@ async function handle(req, env) {
     if (!okSub(b.sub)) return json(req, { error: "bad subscription" }, 400);
     const who = await staffRole(salon, b.token, env);
     if (!who) return json(req, { error: "not staff" }, 403);
-    const prefs = Object.assign({ nb: true, cn: true, am: true }, b.prefs || {});
-    await env.PUSH.put(`st:${salon}:${await sha(b.sub.endpoint)}`, JSON.stringify({ sub: b.sub, role: who.role, artist: who.artist || "", uid: who.uid, prefs: { nb: !!prefs.nb, cn: !!prefs.cn, am: !!prefs.am } }));
+    const prefs = Object.assign({ nb: true, cn: true, am: true, mine: true }, b.prefs || {});
+    await env.PUSH.put(`st:${salon}:${await sha(b.sub.endpoint)}`, JSON.stringify({ sub: b.sub, role: who.role, artist: who.artist || "", uid: who.uid, prefs: { nb: !!prefs.nb, cn: !!prefs.cn, am: !!prefs.am, mine: !!prefs.mine } }));
     return json(req, { ok: true, role: who.role });
   }
   // owner / admin opened the app: keep a full copy of the salon — one per day, kept 30 days (refreshed at most every 3 hours)
@@ -221,7 +223,7 @@ async function handle(req, env) {
     await env.PUSH.put(dk, "1", { expirationTtl: 3 * 86400 });
     const { artist, salonName } = await artistName(salon, bk.artist);
     const when = niceDate(bk.date) + " в " + hm(bk.start), svc = (bk.serviceNames || []).join(", ");
-    const toStaff = async (pref, msg) => sendAll((await staffSubs(salon, env)).filter(s => s.prefs[pref] && (s.role === "owner" || s.artist === bk.artist)), msg, env);
+    const toStaff = async (pref, msg) => sendAll((await staffSubs(salon, env)).filter(s => s.prefs[pref] && (wholeSalon(s) || s.artist === bk.artist)), msg, env);
     const toClient = async msg => { const list = (await env.PUSH.get(`cl:${salon}:${b.id}`, "json")) || []; return sendAll(list.map(sub => ({ sub })), msg, env); };
     let sent = 0;
     if (type === "new" && bk.status !== "cancelled" && Date.now() - (bk.created || 0) < 15 * 60e3 && by === "client")
@@ -265,7 +267,7 @@ async function morning(env) {
     const busy = (await busyOn(salon, today)).filter(x => !x.brk);   // breaks / days off are not bookings
     for (const key of bySalon[salon]) {
       const s = await env.PUSH.get(key, "json"); if (!s || !s.prefs.am) continue;
-      const mine = s.role === "owner" ? busy : busy.filter(x => x.artist === s.artist);
+      const mine = wholeSalon(s) ? busy : busy.filter(x => x.artist === s.artist);
       if (!mine.length) continue;
       const first = Math.min(...mine.map(x => x.start));
       const n = mine.length, w = n % 10 === 1 && n % 100 !== 11 ? "запись" : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? "записи" : "записей";
