@@ -199,6 +199,12 @@ const MY = {};
 const unsubMy = {};
 let unsubOwner = [], unsubJday = null, creatingDefaults = false;
 
+// A phone where the salon owner / a master / an administrator has signed in opens straight into the
+// salon section (no need to tap «Вход для владельца салона» every time). Clients' links (?m=…) still open the booking page.
+const STAFF_KEY = "nb-staff-open";
+if (!location.hash && !new URLSearchParams(location.search).get("m") && lsGet(STAFF_KEY, "") === (SID || "main")) {
+  try { history.replaceState(null, "", location.pathname + location.search + "#owner"); } catch (e) {}
+}
 const S = {
   mode: location.hash === "#owner" ? "owner" : "client",
   view: location.hash === "#owner" ? "journal" : "home",
@@ -1912,6 +1918,7 @@ function aheadSelect(id, forOwner) {
 function vMasterAccount() {
   return `<h1 class="h1" style="font-size:26px">Аккаунт</h1>
   ${dualCard()}
+  <button class="linkbtn" data-act="client-view" style="align-self:center">Открыть страницу записи, как видят клиенты</button>
   <button class="card row sub-banner neutral" data-act="go" data-v="notif"><span><b>Уведомления</b><br><span class="tiny muted">${lsGet(lsk("nb-push-on"), false) ? "Включены на этом телефоне" : "Новые записи со звуком"}</span></span><b>›</b></button>
   <div class="card stack">
     <div class="row" style="gap:14px">${avatar(MY_ARTIST, artistName(MY_ARTIST), 72)}
@@ -2563,6 +2570,7 @@ function vSettings() {
   return `<h1 class="h1" style="font-size:26px">Настройки салона</h1>
   ${isAdmin() ? `<button class="card row sub-banner" data-act="go" data-v="salons"><span><b>Мои салоны и оплаты</b><br><span class="tiny muted">${SALONS.length + 1} ${plural(SALONS.length + 1, ["салон", "салона", "салонов"])}${SALONS.filter(m => m.payClaim).length ? " · проверить оплат: " + SALONS.filter(m => m.payClaim).length : ""}</span></span><b>›</b></button>` : ""}
   ${ROLE === "owner" ? `<button class="card row sub-banner" data-act="go" data-v="share"><span><b>Ссылка для клиентов</b><br><span class="tiny muted">Поделиться, QR-код, ссылки мастеров</span></span><b>›</b></button>` : ""}
+<button class="linkbtn" data-act="client-view" style="align-self:center">Открыть страницу записи, как видят клиенты</button>
   ${ROLE === "owner" ? `<button class="card row sub-banner neutral" data-act="dz-open"><span><b>Оформление</b><br><span class="tiny muted">${esc((TPLS[(SET.theme && SET.theme.tpl) || "bordo"] || TPLS.bordo).name)} · цвета, шрифт, фото для клиентов</span></span><b>›</b></button>` : ""}
   <button class="card row sub-banner neutral" data-act="go" data-v="notif"><span><b>Уведомления</b><br><span class="tiny muted">${lsGet(lsk("nb-push-on"), false) ? "Включены на этом телефоне" : "Новые записи со звуком"}</span></span><b>›</b></button>
   ${isRealOwner() ? `<button class="card row sub-banner neutral" data-act="go" data-v="admins"><span><b>Администраторы</b><br><span class="tiny muted">${ADMINS.length ? ADMINS.length + " " + plural(ADMINS.length, ["администратор", "администратора", "администраторов"]) : "Дать права владельца другим"}</span></span><b>›</b></button>` : ""}
@@ -2863,6 +2871,7 @@ function refreshChrome() {
 }
 
 function render(keepScroll) {
+  if (S.mode === "owner" && USER && ROLE && lsGet(STAFF_KEY, "") !== (SID || "main")) lsSet(STAFF_KEY, SID || "main");
   applyTheme();
   topBar();
   let html = "", b = "";
@@ -3041,6 +3050,7 @@ document.addEventListener("click", async e => {
       try { await saveClientCard(key, { name: nm, phone: N.phone.trim().slice(0, 25), note: N.note.trim().slice(0, 1000), created: Date.now() }); toast("Клиент сохранён"); S.saving = false; S.cn = null; S.clKey = key; go("client"); }
       catch (err) { S.saving = false; S.cnErr = errText(err); render(true); } break; }
     case "cl-hf": S.clHf = v; render(true); break;
+    case "client-view": location.hash = ""; window.scrollTo(0, 0); break;
     case "role-switch": {
       if (!USER || !DUAL_ART) break;
       lsSet("nb-mode-" + USER.uid, ROLE === "master" ? "admin" : "master");
@@ -3213,7 +3223,7 @@ document.addEventListener("click", async e => {
     case "verified": verified(); break;
     case "resend": resend(); break;
     case "recheck": resolveRole(auth.currentUser); break;
-    case "logout": S.draft = null; S.dirty = false; S.login = { email: "", pw: "", err: "", busy: false, info: "", mode: "login" }; S.pwShow = {}; await signOut(auth); location.hash = "#owner"; break;
+    case "logout": lsSet(STAFF_KEY, ""); S.draft = null; S.dirty = false; S.login = { email: "", pw: "", err: "", busy: false, info: "", mode: "login" }; S.pwShow = {}; await signOut(auth); location.hash = "#owner"; break;
     case "install": if (S.installEvt) { S.installEvt.prompt(); try { await S.installEvt.userChoice; } catch (er) {} S.installEvt = null; render(true); } break;
     case "hide-install": S.hideInstall = true; lsSet("nb-install-hide", true); render(true); break;
     /* settings editing */
