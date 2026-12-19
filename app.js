@@ -1,7 +1,7 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
   getFirestore, doc, collection, onSnapshot, setDoc, updateDoc, deleteDoc, getDocFromServer,
-  writeBatch, query, where, orderBy, limit, getDocs, getDoc
+  writeBatch, query, where, orderBy, limit, getDocs, getDoc, arrayUnion
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail,
@@ -44,6 +44,21 @@ const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(
 const durTxt = m => m >= 60 ? (Math.floor(m / 60) + " ч" + (m % 60 ? " " + (m % 60) + " мин" : "")) : m + " мин";
 const plural = (n, f) => { const a = Math.abs(n) % 100, b = a % 10; return a > 10 && a < 20 ? f[2] : b > 1 && b < 5 ? f[1] : b === 1 ? f[0] : f[2]; };
 const clone = o => JSON.parse(JSON.stringify(o));
+/* ---------- booking history log: "time|who|what|detail" lines kept on each booking ---------- */
+let LOG_ON = true;   // switched off for this session if the database rules don't accept the log yet
+const logWho = () => S.mode !== "owner" ? "клиент" : ROLE === "master" ? artistName(MY_ARTIST) : ROLE === "owner" ? "салон" : "салон";
+const logLine = (what, detail) => Date.now() + "|" + logWho() + "|" + what + "|" + String(detail || "").replace(/\|/g, "/").slice(0, 80);
+const withLog = (obj, what, detail) => LOG_ON ? Object.assign({}, obj, { log: arrayUnion(logLine(what, detail)) }) : obj;
+const isDenied = err => /permission/i.test(String(err && (err.code || err.message)));
+// run a write; if the rules refuse the log field, retry once without it
+async function logged(write) {
+  try { await write(); }
+  catch (err) { if (!LOG_ON || !isDenied(err)) throw err; LOG_ON = false; await write(); }
+}
+function parseLog(b) {
+  return (Array.isArray(b.log) ? b.log : []).map(x => { const p = String(x).split("|"); return { t: +p[0] || 0, who: p[1] || "", what: p[2] || "", detail: p[3] || "" }; })
+    .filter(x => x.t).sort((a, z) => a.t - z.t);
+}
 // first name + optional surname, stored together as the client's name
 const fullName = (n, sn) => (String(n || "").trim() + " " + String(sn || "").trim()).trim().replace(/\s+/g, " ").slice(0, 60);
 const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -740,7 +755,7 @@ function vClient() {
   const c = clientList().find(x => x.key === S.clKey);
   if (!c) return `${header("", "Клиент", "clients")}${CL_BOOK ? `<div class="empty">Клиент не найден.</div>` : loading()}`;
   const fav = Object.keys(c.artists).sort((a, b) => c.artists[b] - c.artists[a])[0];
-  const hist = c.list.slice().sort((a, b) => (b.date + hm(b.start)).localeCompare(a.date + hm(a.start)));
+  let hist = c.list.slice().sort((a, b) => (b.date + hm(b.start)).localeCompare(a.date + hm(a.start)));
   const msgB = { name: c.name, phone: c.phone }, lb = lastVisitOf(c);
   return `${header("", c.name, "clients")}
   ${c.due ? `<div class="card stack due-card" style="gap:8px;border:2px solid var(--accent)"><b>Пора записаться</b><span class="small muted">Был(а) ${sinceTxt(c.since)} назад, обычно приходит раз в ${sinceTxt(c.cycle)}. Напомните:</span>${remindButtons(c)}</div>` : ""}
@@ -761,13 +776,46 @@ function vClient() {
       return `<div class="grid2">${fld("clName", "Имя", S.clName != null ? S.clName : fn, 'maxlength="30" autocomplete="off"')}${fld("clSurname", "Фамилия", S.clSurname != null ? S.clSurname : sn, 'maxlength="30" autocomplete="off"')}</div>`; })()}
     ${fld("clPhone", "Телефон", S.clPhone != null ? S.clPhone : c.phone, 'type="tel" inputmode="tel" maxlength="25" autocomplete="off"')}
     <button class="btn sm ghost" data-act="cl-save">Сохранить</button></div>
-  <h2 class="h2">История визитов</h2>
-  ${hist.length ? `<div class="card" style="padding:0">${hist.map((b, i) => { const fut = b.status !== "cancelled" && (b.date > todayKey() || (b.date === todayKey() && b.start + b.dur > nowMin()));
+  <h2 class="h2">История записей</h2>
+  ${histTabs(hist)}
+  ${(hist = histFilter(hist)).length ? `<div class="card" style="padding:0">${hist.map((b, i) => { const fut = b.status !== "cancelled" && (b.date > todayKey() || (b.date === todayKey() && b.start + b.dur > nowMin()));
     return `<div class="cl-hist" style="${i ? "" : "border-top:0"}"><span class="stack" style="align-items:center;width:46px"><b>${new Date(b.date + "T12:00").getDate()}</b><span class="tiny muted">${MONG[new Date(b.date + "T12:00").getMonth()].slice(0, 3)}</span></span>
-      <span class="stack" style="gap:1px;flex:1;min-width:0"><b class="small">${esc((b.serviceNames || []).join(", "))}</b><span class="tiny" style="color:${b.status === "cancelled" ? "var(--bad)" : fut ? "var(--accent)" : "var(--muted)"}">${b.status === "cancelled" ? "Отменена" : (fut ? "Запланирован · " : "") + hm(b.start) + " · " + esc(artistName(b.artist))}</span>
+      <span class="stack" style="gap:1px;flex:1;min-width:0"><b class="small">${esc((b.serviceNames || []).join(", "))}</b><span class="tiny" style="color:${b.status === "cancelled" ? "var(--bad)" : fut ? "var(--accent)" : "var(--muted)"}">${b.status === "cancelled" ? cancelTxt(b) : (fut ? "Запланирован · " : "") + hm(b.start) + " · " + esc(artistName(b.artist))}</span>${histNotes(b)}
         ${b.status !== "cancelled" && !fut ? (c.wear[b.id] ? `<button class="linkbtn tiny" style="padding:0;text-align:left;color:var(--ok)" data-act="wear-open" data-v="${esc(b.id)}">✓ ${esc(wearTxt(c.wear[b.id]))}</button>` : `<button class="linkbtn tiny" style="padding:0;text-align:left" data-act="wear-open" data-v="${esc(b.id)}">+ Как носилось?</button>`) : ""}</span>
       <b class="small">${rub(b.total)}</b></div>${S.wearEd && S.wearEd.id === b.id ? wearEditor(c, b) : ""}`; }).join("")}</div>` : `<div class="empty">Визитов пока нет.</div>`}
   <button class="btn" data-act="cl-book" data-v="${esc(c.key)}">Записать ${c.visits ? "снова" : "клиента"}</button>`;
+}
+/* ---------- customer history: filters + who did what ---------- */
+const isFutB = b => b.status !== "cancelled" && (b.date > todayKey() || (b.date === todayKey() && b.start + b.dur > nowMin()));
+function histTabs(all) {
+  const n = { all: all.length, done: all.filter(b => b.status !== "cancelled" && !isFutB(b)).length, cancel: all.filter(b => b.status === "cancelled").length, fut: all.filter(isFutB).length };
+  if (!S.clHf) S.clHf = "all";
+  const t = (v, l) => `<button data-act="cl-hf" data-v="${v}" aria-pressed="${S.clHf === v}">${l} ${n[v]}</button>`;
+  return all.length ? `<div class="seg" role="group" aria-label="Показать">${t("all", "Все")}${t("done", "Визиты")}${t("cancel", "Отмены")}${t("fut", "Будущие")}</div>` : "";
+}
+function histFilter(all) {
+  const f = S.clHf || "all";
+  return f === "done" ? all.filter(b => b.status !== "cancelled" && !isFutB(b)) : f === "cancel" ? all.filter(b => b.status === "cancelled") : f === "fut" ? all.filter(isFutB) : all;
+}
+const dtShort = t => { const d = new Date(t); return d.getDate() + " " + MONG[d.getMonth()].slice(0, 3) + " " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };
+function cancelTxt(b) {
+  const c = parseLog(b).filter(x => x.what === "cancel").pop();
+  if (!c) return "Отменена" + (b.updated ? " · " + dtShort(b.updated) : "");
+  return (c.who === "клиент" ? "Отменено клиентом" : "Отменено: " + esc(c.who)) + " · " + dtShort(c.t);
+}
+function histNotes(b) {
+  const L = parseLog(b), out = [];
+  const nw = L.find(x => x.what === "new");
+  if (nw) out.push(nw.detail.indexOf("онлайн") === 0 ? "Онлайн-запись" + (nw.detail.indexOf("перенос") > 0 ? " (перенос)" : "") + " · " + dtShort(nw.t) : "Записал(а) " + esc(nw.who) + " · " + dtShort(nw.t));
+  else if (b.created) out.push((b.consent ? "Онлайн-запись" : "Создана") + " · " + dtShort(b.created));
+  L.forEach(x => {
+    if (x.what === "move") out.push("Перенесено: " + esc(x.detail) + " · " + esc(x.who));
+    else if (x.what === "edit") out.push("Изменено: " + esc(x.detail) + " · " + esc(x.who));
+    else if (x.what === "master") out.push("Мастер: " + esc(x.detail) + " · " + esc(x.who));
+    else if (x.what === "confirm") out.push("Подтвердил(а) " + esc(x.who) + " · " + dtShort(x.t));
+    else if (x.what === "cancel" && x.detail) out.push(esc(x.detail));
+  });
+  return out.length ? `<span class="hist-log">${out.map(x => `<span>${x}</span>`).join("")}</span>` : "";
 }
 function vClientNew() {
   const N = S.cn || (S.cn = { name: "", surname: "", phone: "", note: "" });
@@ -1350,8 +1398,10 @@ function catSub(cat) {
 }
 function vHome() {
   const phoneDigits = (SET.phone || "").replace(/[^\d+]/g, "");
+  const cov = coverImg();
   return `
-  <div class="card salon">
+  ${cov ? `<div class="home-cover" style="background-image:url('${esc(cov)}')" role="img" aria-label="Фото салона"></div>` : ""}
+  <div class="card salon${cov ? " on-cover" : ""}">
     <div class="row">${logoHTML("biglogo")}
       <div style="min-width:0"><h1 class="h1" style="font-size:22px">${esc(SET.name)}</h1><div class="small muted">Ногтевая студия</div></div></div>
     <div class="meta"><span>${ICON.clock}${esc(hoursText())}</span>${SET.area ? `<span>${ICON.pin}${esc(SET.area)}</span>` : ""}</div>
@@ -1975,10 +2025,12 @@ async function saveManual() {
     note: M.note.trim().slice(0, 250), status: "confirmed", created: now, updated: now, ...(chair ? { chair: true } : {}) };
   S.saving = true; render(true);
   try {
-    const batch = writeBatch(db);
-    batch.set(SD("bookings", id), data);
-    batch.set(SD("busy", id), { date: data.date, start: data.start, dur, artist, ...(chair ? { chair: true } : {}) });
-    await batch.commit();
+    await logged(async () => {
+      const batch = writeBatch(db);
+      batch.set(SD("bookings", id), LOG_ON ? Object.assign({}, data, { log: [logLine("new", "записал(а) в кабинете")] }) : data);
+      batch.set(SD("busy", id), { date: data.date, start: data.start, dur, artist, ...(chair ? { chair: true } : {}) });
+      await batch.commit();
+    });
     toast("Клиент записан: " + data.name + ", " + hm(data.start));
     S.saving = false; S.tried = false; S.mb = null; S.jDate = data.date; watchJday(); go("journal"); return;
   } catch (err) { toast(errText(err)); }
@@ -2290,12 +2342,16 @@ async function saveResched() {
   if (!artistFree(b.artist, R.date, R.time, R.dur, b.id) || (chair && !chairFree(R.date, R.time, R.dur, b.id))) { toast("Это время уже занято. Выберите другое."); R.time = null; render(true); return; }
   S.saving = true; render(true);
   try {
-    const batch = writeBatch(db);
     const svcChanged = sel.join() !== R.oldSel;
-    batch.update(SD("bookings", b.id), Object.assign({ date: R.date, start: R.time, dur: R.dur, updated: Date.now() },
-      svcChanged ? { services: sel, serviceNames: sel.map(x => svcById(x).name), total: Math.round(sumFor(sel, b.artist)), chair } : {}));
-    batch.update(SD("busy", b.id), Object.assign({ date: R.date, start: R.time, dur: R.dur }, svcChanged ? { chair } : {}));
-    await batch.commit();
+    const moved = b.date !== R.date || b.start !== R.time;
+    const det = (moved ? shortDate(b.date) + " " + hm(b.start) + " → " + shortDate(R.date) + " " + hm(R.time) : "") + (svcChanged ? (moved ? "; " : "") + "услуги: " + sel.map(x => svcById(x).name).join(", ") : "");
+    await logged(async () => {
+      const batch = writeBatch(db);
+      batch.update(SD("bookings", b.id), withLog(Object.assign({ date: R.date, start: R.time, dur: R.dur, updated: Date.now() },
+        svcChanged ? { services: sel, serviceNames: sel.map(x => svcById(x).name), total: Math.round(sumFor(sel, b.artist)), chair } : {}), moved ? "move" : "edit", det));
+      batch.update(SD("busy", b.id), Object.assign({ date: R.date, start: R.time, dur: R.dur }, svcChanged ? { chair } : {}));
+      await batch.commit();
+    });
     pushEvent(b.id, "move", "staff");
     toast("Запись изменена: " + shortDate(R.date) + ", " + hm(R.time) + "–" + hm(R.time + R.dur));
     S.saving = false; S.rs = null; S.jDate = R.date; watchJday(); S.view = "journal"; S.sheet = b.id; render(false); return;
@@ -2348,6 +2404,134 @@ function durOptions(cur) {
   if (cur && !vals.includes(cur)) { vals.push(cur); vals.sort((a, b) => a - b); }
   return vals.map(m => `<option value="${m}" ${m === cur ? "selected" : ""}>${durTxt(m)}</option>`).join("");
 }
+/* ================= «Оформление»: salon colour templates for the client pages ================= */
+const TPLS = {
+  bordo:  { name: "Бордо" },
+  gold:   { name: "Чёрное золото", dark: true, v: { bg: "#111111", surface: "#1C1C1E", soft: "#2A2417", soft2: "#1F1D1A", line: "#2E2E30", line2: "#45423C", fg: "#F3EDE3", muted: "#B3A99A", faint: "#7A7268", accent: "#C9A45C", "accent-ink": "#111111", "accent-soft": "#2E2718", "accent-text": "#E7C98A" } },
+  nude:   { name: "Нюд", v: { bg: "#F7F1EA", surface: "#FFFDF9", soft: "#EBDDD0", soft2: "#F2E9DF", line: "#E6D9CC", line2: "#D4C4B5", fg: "#2B2420", muted: "#6E6056", faint: "#A89A8E", accent: "#A0705A", "accent-ink": "#FFFFFF", "accent-soft": "#EBDDD0", "accent-text": "#6A4534" }, d: "#D9A48C" },
+  lav:    { name: "Лаванда", v: { bg: "#F7F4FC", surface: "#FFFFFF", soft: "#E6DEF5", soft2: "#EFEAF8", line: "#E4DDF0", line2: "#CFC4E3", fg: "#221B2E", muted: "#625973", faint: "#A49CB4", accent: "#6B4FA8", "accent-ink": "#FFFFFF", "accent-soft": "#E6DEF5", "accent-text": "#42307A" }, d: "#A98BE6" },
+  emer:   { name: "Изумруд", v: { bg: "#F2F6F4", surface: "#FFFFFF", soft: "#D6E9E2", soft2: "#E6F0EC", line: "#DCE7E2", line2: "#C3D3CC", fg: "#17231F", muted: "#55645F", faint: "#95A39E", accent: "#1E6B57", "accent-ink": "#FFFFFF", "accent-soft": "#D6E9E2", "accent-text": "#124A3C" }, d: "#5DBB9C" },
+  marble: { name: "Мрамор", v: { bg: "#FFFFFF", surface: "#F7F5F2", soft: "#EFEAE4", soft2: "#F5F2EE", line: "#E7E2DC", line2: "#D3CDC6", fg: "#1C1C1C", muted: "#615C57", faint: "#A39E98", accent: "#1C1C1C", "accent-ink": "#FFFFFF", "accent-soft": "#EFEAE4", "accent-text": "#3A3530" }, d: "#E8E2DA" }
+};
+const BASE_L = { bg: "#FBF7F4", surface: "#FFFFFF", soft: "#F1DCE3", soft2: "#F6EEF0", line: "#EADFE2", line2: "#D8CCD0", fg: "#1F1A1C", muted: "#5E5357", faint: "#A99A9F", accent: "#8A1F4B", "accent-ink": "#FFFFFF", "accent-soft": "#F1DCE3", "accent-text": "#5A1431" };
+const BASE_D = { bg: "#171214", surface: "#221B1E", soft: "#3A2630", soft2: "#2A2125", line: "#3A2F33", line2: "#4E4247", fg: "#F4ECEF", muted: "#BBAAB1", faint: "#7E6F75", accent: "#D45C8C", "accent-ink": "#1A0C12", "accent-soft": "#4A2233", "accent-text": "#F6C9DA" };
+const ACCENTS = ["#8A1F4B", "#D6336C", "#E8590C", "#C9A45C", "#2F9E44", "#1E6B57", "#1971C2", "#6B4FA8", "#1C1C1C"];
+const TH_FONTS = { lora: ["'Lora',Georgia,serif", "Классика"], manrope: ["'Manrope',system-ui,sans-serif", "Современный"], play: ["'Playfair Display',Georgia,serif", "Элегантный"] };
+const TH_DEF = { tpl: "bordo", accent: "", mode: "auto", font: "lora", shape: "round", cover: 0 };
+const hexRgb = h => { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+const mixHex = (a, b, k) => { const A = hexRgb(a), B = hexRgb(b); return "#" + A.map((x, i) => Math.round(x * (1 - k) + B[i] * k).toString(16).padStart(2, "0")).join(""); };
+const lum = h => { const [r, g, b] = hexRgb(h).map(x => { x /= 255; return x <= .03928 ? x / 12.92 : Math.pow((x + .055) / 1.055, 2.4); }); return .2126 * r + .7152 * g + .0722 * b; };
+const inkFor = h => lum(h) > .32 ? "#141214" : "#FFFFFF";
+// colours for one scheme (light or dark) of a theme
+function thPalette(th, dark) {
+  const t = TPLS[th.tpl] || TPLS.bordo;
+  if (t.dark) dark = true;
+  let p;
+  if (t.dark) p = Object.assign({}, t.v);
+  else if (!dark) p = Object.assign({}, BASE_L, t.v || {});
+  else { p = Object.assign({}, BASE_D); if (t.d) { p.accent = t.d; p["accent-ink"] = inkFor(t.d); p["accent-soft"] = mixHex(p.bg, t.d, .25); p["accent-text"] = mixHex(t.d, "#FFFFFF", .45); } }
+  if (th.accent && /^#[0-9a-f]{6}$/i.test(th.accent)) {
+    const a = dark && lum(th.accent) < .04 ? "#E8E2DA" : th.accent;
+    p.accent = a; p["accent-ink"] = inkFor(a);
+    p["accent-soft"] = dark ? mixHex(p.bg, a, .25) : mixHex("#FFFFFF", a, .16);
+    p["accent-text"] = dark ? mixHex(a, "#FFFFFF", .45) : (lum(a) > .3 ? mixHex(a, "#000000", .55) : a);
+    if (!dark) p.soft = p["accent-soft"];
+  }
+  return p;
+}
+const isDefaultTheme = th => !th || ((th.tpl || "bordo") === "bordo" && !th.accent && (th.mode || "auto") === "auto" && (th.font || "lora") === "lora" && (th.shape || "round") === "round" && !th.cover);
+function themeCss(th) {
+  const vars = p => Object.keys(p).map(k => `--${k}:${p[k]}`).join(";");
+  const t = TPLS[th.tpl] || TPLS.bordo, mode = t.dark ? "dark" : (th.mode || "auto");
+  const L = vars(thPalette(th, false)) + ";color-scheme:light", D = vars(thPalette(th, true)) + ";color-scheme:dark";
+  let css = mode === "dark" ? `:root{${D}}` : mode === "light" ? `:root{${L}}` : `:root{${L}}@media (prefers-color-scheme: dark){:root{${D}}}`;
+  css += `:root{--display:${(TH_FONTS[th.font] || TH_FONTS.lora)[0]}}`;
+  const r = th.shape === "soft" ? "12px" : th.shape === "square" ? "5px" : "";
+  if (r) css += `.btn,.chip,.mtabs button,.cd,.tchips .slot,.btn.soft,.btn.sm{border-radius:${r}!important}`;
+  return css;
+}
+let THEME_ON = "";
+function applyTheme() {
+  const th = S.mode === "client" && SET && !isDefaultTheme(SET.theme) ? Object.assign({}, TH_DEF, SET.theme) : null;
+  const css = th ? themeCss(th) : "";
+  if (css === THEME_ON) return;
+  THEME_ON = css;
+  let el = document.getElementById("nbTheme");
+  if (!el) { el = document.createElement("style"); el.id = "nbTheme"; document.head.appendChild(el); }
+  el.textContent = css;
+  if (th && th.font === "play" && !document.getElementById("nbPlayfair")) {
+    const l = document.createElement("link"); l.id = "nbPlayfair"; l.rel = "stylesheet";
+    l.href = "https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600&display=swap"; document.head.appendChild(l);
+  }
+  const mt = document.querySelector('meta[name="theme-color"]');
+  if (mt) { if (!mt.dataset.orig) mt.dataset.orig = mt.content; mt.content = th ? thPalette(th, !!(TPLS[th.tpl] || {}).dark || th.mode === "dark").bg : mt.dataset.orig; }
+}
+// salon cover photo (separate document so the settings stay small)
+let COVER = null, coverReq = 0;
+function coverImg() {
+  const th = SET && SET.theme;
+  if (!th || !th.cover) return "";
+  if (coverReq !== th.cover) { coverReq = th.cover; getDoc(SD("settings", "cover")).then(d => { COVER = d.exists() ? d.data().img || "" : ""; render(true); }).catch(() => { COVER = ""; }); }
+  return COVER || "";
+}
+const ICON_PHOTO = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2"/><path d="M21 17l-5-5-6 6"/></svg>';
+function vDesign() {
+  if (!S.dz) S.dz = Object.assign({}, TH_DEF, (SET && SET.theme) || {});
+  if (!document.getElementById("nbPlayfair")) { const l = document.createElement("link"); l.id = "nbPlayfair"; l.rel = "stylesheet"; l.href = "https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600&display=swap"; document.head.appendChild(l); }
+  const z = S.dz, t = TPLS[z.tpl] || TPLS.bordo;
+  const p = thPalette(z, !!t.dark || z.mode === "dark"), F = (TH_FONTS[z.font] || TH_FONTS.lora)[0];
+  const R = z.shape === "soft" ? "12px" : z.shape === "square" ? "5px" : "999px";
+  const cov = S.dzCover !== undefined ? S.dzCover : coverImg();
+  const prev = `<div class="dz-prev" style="background:${p.bg};border-color:${p.line}">
+    ${cov ? `<div class="dz-cover" style="background-image:url('${esc(cov)}')"></div>` : ""}
+    <div class="dz-ph" style="background:${p.surface};border-color:${p.line}">${SET && SET.logo ? `<img src="${esc(SET.logo)}" alt="" style="width:36px;height:36px;border-radius:12px;object-fit:cover">` : `<span style="width:36px;height:36px;border-radius:12px;background:${p["accent-soft"]};color:${p["accent-text"]};display:flex;align-items:center;justify-content:center;font-family:${F};font-weight:600;font-size:17px">${esc(((SET && SET.name) || "С").charAt(0))}</span>`}
+      <span class="stack" style="gap:1px;min-width:0"><b style="font-size:14px;color:${p.fg}">${esc((SET && SET.name) || "Салон")}</b><span style="font-size:12px;color:${p.muted}">${esc((SET && SET.area) || "онлайн-запись")}</span></span></div>
+    <div class="dz-hero" style="background:${p.surface};border-color:${p.line}"><b style="font-family:${F};font-weight:600;font-size:21px;color:${p.fg}">Запишитесь онлайн</b>
+      <span style="font-size:12px;color:${p.muted}">Выберите услугу, мастера и удобное время</span>
+      <span style="margin-top:6px;height:44px;border-radius:${R};background:${p.accent};color:${p["accent-ink"]};font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center">Записаться</span></div>
+    <div style="display:flex;gap:6px;padding:0 12px 14px;flex-wrap:wrap"><span style="padding:7px 12px;border-radius:${R};background:${p.accent};color:${p["accent-ink"]};font-size:12px;font-weight:700">Маникюр</span><span style="padding:7px 12px;border-radius:${R};background:${p.surface};color:${p.fg};border:1px solid ${p.line};font-size:12px;font-weight:600">Педикюр</span><span style="padding:7px 12px;border-radius:${R};background:${p["accent-soft"]};color:${p["accent-text"]};font-size:12px;font-weight:700">Записаться</span></div>
+  </div>`;
+  const tpls = Object.keys(TPLS).map(k => { const v = Object.assign({}, BASE_L, TPLS[k].v || {});
+    return `<button class="dz-tpl" data-act="dz" data-k="tpl" data-v="${k}" aria-pressed="${z.tpl === k}"><span class="dz-sw" style="background:${v.bg};border-color:${v.line}"><span style="background:${v["accent-soft"]}"></span><span style="background:${v.accent}"></span></span><b class="tiny">${TPLS[k].name}</b></button>`; }).join("");
+  const sw = [""].concat(ACCENTS).map(c => `<button class="dz-col${c ? "" : " dz-auto"}" data-act="dz" data-k="accent" data-v="${c}" aria-pressed="${(z.accent || "") === c}" aria-label="${c ? "Цвет " + c : "Цвет шаблона"}" style="background:${c || (t.v ? t.v.accent : BASE_L.accent)}"></button>`).join("");
+  const opt = (k, list) => `<div class="dz-opts">${list.map(([v, l, x]) => `<button data-act="dz" data-k="${k}" data-v="${v}" aria-pressed="${z[k] === v}">${x || ""}<span>${l}</span></button>`).join("")}</div>`;
+  return `${header("Настройки", "Оформление", "settings")}
+  <p class="small muted" style="margin:0">Так клиенты увидят страницу записи. Кабинет мастеров не меняется.</p>
+  ${prev}
+  <h2 class="h2">Готовые шаблоны</h2><div class="dz-grid">${tpls}</div>
+  <h2 class="h2">Цвет кнопок</h2><div class="dz-cols">${sw}</div><span class="tiny muted">Первый кружок — цвет из шаблона.</span>
+  ${t.dark ? "" : `<h2 class="h2">Тема</h2>${opt("mode", [["light", "Светлая"], ["dark", "Тёмная"], ["auto", "Как в телефоне"]])}`}
+  <h2 class="h2">Шрифт заголовков</h2>${opt("font", Object.keys(TH_FONTS).map(k => [k, TH_FONTS[k][1], `<b style="font:${k === "manrope" ? 800 : 600} 20px ${TH_FONTS[k][0]}">Аа</b>`]))}
+  <h2 class="h2">Форма кнопок</h2>${opt("shape", [["round", "Круглые", '<i class="dz-shp" style="border-radius:9px"></i>'], ["soft", "Мягкие", '<i class="dz-shp" style="border-radius:5px"></i>'], ["square", "Строгие", '<i class="dz-shp" style="border-radius:1px"></i>']])}
+  <h2 class="h2">Фото на главной</h2>
+  <div class="card row" style="gap:12px">${cov ? `<img src="${esc(cov)}" alt="" style="width:64px;height:64px;border-radius:12px;object-fit:cover">` : `<span class="dz-ph-empty">${ICON_PHOTO}</span>`}
+    <span class="stack" style="gap:6px;flex:1"><span class="tiny muted">Будет фоном вверху страницы записи</span>
+    <span style="display:flex;gap:8px;flex-wrap:wrap"><label class="btn sm ghost" for="coverFile" style="cursor:pointer">${cov ? "Заменить" : "Добавить фото"}</label>${cov ? `<button class="btn sm ghost" data-act="dz-nocover">Убрать</button>` : ""}</span>
+    <input id="coverFile" type="file" accept="image/*" hidden></span></div>
+  ${S.dzErr ? `<div class="err-box" role="alert">${esc(S.dzErr)}</div>` : ""}`;
+}
+const barDesign = () => `<div class="cta wrap"><button class="btn ghost" data-act="dz-reset" style="flex:1">Сбросить</button><button class="btn" data-act="dz-save" style="flex:2" ${S.saving ? "disabled" : ""}>${S.saving ? "Сохраняем…" : "Сохранить"}</button></div>`;
+async function saveDesign() {
+  const z = Object.assign({}, TH_DEF, S.dz || {});
+  const th = { tpl: TPLS[z.tpl] ? z.tpl : "bordo", accent: /^#[0-9a-f]{6}$/i.test(z.accent || "") ? z.accent : "", mode: ["light", "dark", "auto"].includes(z.mode) ? z.mode : "auto",
+    font: TH_FONTS[z.font] ? z.font : "lora", shape: ["round", "soft", "square"].includes(z.shape) ? z.shape : "round", cover: (SET.theme && SET.theme.cover) || 0 };
+  S.saving = true; S.dzErr = ""; render(true);
+  try {
+    const batch = writeBatch(db);
+    if (S.dzCover !== undefined) {
+      if (S.dzCover) { th.cover = Date.now(); batch.set(SD("settings", "cover"), { img: S.dzCover, updated: th.cover }); }
+      else { th.cover = 0; batch.delete(SD("settings", "cover")); }
+    }
+    batch.set(settingsRef, { theme: th, updated: Date.now() }, { merge: true });
+    await batch.commit();
+    if (S.dzCover !== undefined) { COVER = S.dzCover || ""; coverReq = th.cover; }
+    if (S.draft) S.draft.theme = th;
+    S.dz = null; S.dzCover = undefined; toast("Оформление сохранено. Клиенты уже видят его.");
+    S.view = "settings";
+  } catch (err) { S.dzErr = errText(err); }
+  S.saving = false; render(true);
+}
+
 function vSettings() {
   if (!S.draft || !S.dirty) {
     S.draft = clone(SET); S.dirty = false;
@@ -2359,6 +2543,7 @@ function vSettings() {
   return `<h1 class="h1" style="font-size:26px">Настройки салона</h1>
   ${isAdmin() ? `<button class="card row sub-banner" data-act="go" data-v="salons"><span><b>Мои салоны и оплаты</b><br><span class="tiny muted">${SALONS.length + 1} ${plural(SALONS.length + 1, ["салон", "салона", "салонов"])}${SALONS.filter(m => m.payClaim).length ? " · проверить оплат: " + SALONS.filter(m => m.payClaim).length : ""}</span></span><b>›</b></button>` : ""}
   ${ROLE === "owner" ? `<button class="card row sub-banner" data-act="go" data-v="share"><span><b>Ссылка для клиентов</b><br><span class="tiny muted">Поделиться, QR-код, ссылки мастеров</span></span><b>›</b></button>` : ""}
+  ${ROLE === "owner" ? `<button class="card row sub-banner neutral" data-act="dz-open"><span><b>Оформление</b><br><span class="tiny muted">${esc((TPLS[(SET.theme && SET.theme.tpl) || "bordo"] || TPLS.bordo).name)} · цвета, шрифт, фото для клиентов</span></span><b>›</b></button>` : ""}
   <button class="card row sub-banner neutral" data-act="go" data-v="notif"><span><b>Уведомления</b><br><span class="tiny muted">${lsGet(lsk("nb-push-on"), false) ? "Включены на этом телефоне" : "Новые записи со звуком"}</span></span><b>›</b></button>
   ${isRealOwner() ? `<button class="card row sub-banner neutral" data-act="go" data-v="admins"><span><b>Администраторы</b><br><span class="tiny muted">${ADMINS.length ? ADMINS.length + " " + plural(ADMINS.length, ["администратор", "администратора", "администраторов"]) : "Дать права владельца другим"}</span></span><b>›</b></button>` : ""}
   <button class="card row sub-banner neutral" data-act="go" data-v="tpl"><span><b>Тексты сообщений</b><br><span class="tiny muted">Подтверждение, отмена — для WhatsApp, Telegram и SMS</span></span><b>›</b></button>
@@ -2591,7 +2776,7 @@ function vReportMaster(mine) {
 
 function ownerTabs() {
   const n = PENDING.length + NEWB.filter(b => b.status === "confirmed" && (b.created || 0) > inboxSeen).length;
-  const t = (v, ic, lab) => `<button class="tab" data-act="go" data-v="${v}" ${S.view === v || (v === "report" && S.view === "reportMaster") || (v === "journal" && (S.view === "cal" || S.view === "break" || S.view === "sched")) || (v === "settings" && ["share", "tpl", "notif", "admins"].includes(S.view)) || (v === "clients" && (S.view === "client" || S.view === "clientNew" || S.view === "clientImport")) ? 'aria-current="page"' : ""}>${ic}${lab}${v === "inbox" && n ? `<span class="badge">${n}</span>` : ""}</button>`;
+  const t = (v, ic, lab) => `<button class="tab" data-act="go" data-v="${v}" ${S.view === v || (v === "report" && S.view === "reportMaster") || (v === "journal" && (S.view === "cal" || S.view === "break" || S.view === "sched")) || (v === "settings" && ["share", "tpl", "notif", "admins", "design"].includes(S.view)) || (v === "clients" && (S.view === "client" || S.view === "clientNew" || S.view === "clientImport")) ? 'aria-current="page"' : ""}>${ic}${lab}${v === "inbox" && n ? `<span class="badge">${n}</span>` : ""}</button>`;
   return `<nav class="tabs" aria-label="Меню салона">${t("journal", ICON.cal, "Журнал")}${t("inbox", ICON.bell, "Новые")}${t("clients", ICON.users, "Клиенты")}${t("report", ICON.chart, ROLE === "master" ? "Заработок" : "Отчёт")}${t("works", ICON.grid, "Работы")}${t("settings", ICON.gear, ROLE === "master" ? "Аккаунт" : "Настройки")}</nav>`;
 }
 function saveBar() {
@@ -2654,10 +2839,11 @@ document.addEventListener("focusout", () => { if (deferred) { deferred = false; 
 
 function refreshChrome() {
   if (SET) topBar();
-  if (S.mode === "owner" && USER && ROLE && !ownerDenied && SET) bar.innerHTML = S.view === "resched" && S.rs ? barResched() : S.view === "manual" && S.mb ? barManual() : (S.view === "settings" && ROLE === "owner" ? saveBar() : "") + ownerTabs();
+  if (S.mode === "owner" && USER && ROLE && !ownerDenied && SET) bar.innerHTML = S.view === "resched" && S.rs ? barResched() : S.view === "manual" && S.mb ? barManual() : S.view === "design" && ROLE === "owner" ? barDesign() : (S.view === "settings" && ROLE === "owner" ? saveBar() : "") + ownerTabs();
 }
 
 function render(keepScroll) {
+  applyTheme();
   topBar();
   let html = "", b = "";
   if (S.mode === "client") {
@@ -2706,6 +2892,7 @@ function render(keepScroll) {
         case "clientImport": html = ROLE === "owner" ? vClientImport() : vClients(); break;
         case "tpl": html = ROLE === "owner" ? vTpl() : vJournal(); break;
         case "share": html = ROLE === "owner" ? vShare() : vJournal(); break;
+        case "design": html = ROLE === "owner" ? vDesign() : vJournal(); break;
         case "consent": html = vConsent(); break;
         case "privacy": html = vPrivacy(); break;
         case "resched": html = S.rs ? vResched() : vJournal(); break;
@@ -2720,7 +2907,7 @@ function render(keepScroll) {
         case "settings": html = ROLE === "master" ? vMasterAccount() : vSettings(); break;
         default: html = vJournal();
       }
-      b = S.view === "resched" && S.rs ? barResched() : S.view === "manual" && S.mb ? barManual() : (S.view === "settings" && ROLE === "owner" ? saveBar() : "") + ownerTabs();
+      b = S.view === "resched" && S.rs ? barResched() : S.view === "manual" && S.mb ? barManual() : S.view === "design" && ROLE === "owner" ? barDesign() : (S.view === "settings" && ROLE === "owner" ? saveBar() : "") + ownerTabs();
     }
   }
   const y = window.scrollY;
@@ -2798,7 +2985,7 @@ document.addEventListener("click", async e => {
     case "disarm": S.armed = null; render(true); break;
     case "cancel": cancelBooking(v); break;
     case "accept":
-      try { await updateDoc(SD("bookings", v), { status: "confirmed", updated: Date.now() }); pushEvent(v, "confirm", "staff"); S.sheet = v; toast("Запись подтверждена. Сообщите клиенту."); }
+      try { await logged(() => updateDoc(SD("bookings", v), withLog({ status: "confirmed", updated: Date.now() }, "confirm"))); pushEvent(v, "confirm", "staff"); S.sheet = v; toast("Запись подтверждена. Сообщите клиенту."); }
       catch (err) { toast(errText(err)); }
       render(true); break;
     case "open": S.sheet = v; S.armed = null; render(true); break;
@@ -2832,6 +3019,12 @@ document.addEventListener("click", async e => {
       const key = clientKey(nm, N.phone); S.saving = true; render(true);
       try { await saveClientCard(key, { name: nm, phone: N.phone.trim().slice(0, 25), note: N.note.trim().slice(0, 1000), created: Date.now() }); toast("Клиент сохранён"); S.saving = false; S.cn = null; S.clKey = key; go("client"); }
       catch (err) { S.saving = false; S.cnErr = errText(err); render(true); } break; }
+    case "cl-hf": S.clHf = v; render(true); break;
+    case "dz-open": S.dz = null; S.dzCover = undefined; S.dzErr = ""; go("design"); window.scrollTo(0, 0); break;
+    case "dz": { const k = el.dataset.k; if (S.dz && k) { S.dz[k] = v; if (k === "tpl") S.dz.accent = ""; } render(true); break; }
+    case "dz-reset": S.dz = Object.assign({}, TH_DEF); S.dzCover = ""; render(true); break;
+    case "dz-nocover": S.dzCover = ""; render(true); break;
+    case "dz-save": saveDesign(); break;
     case "cl-tab": S.clTab = v; if (v === "due") loadClientBookings(); render(true); break;
     case "cl-due": S.clTab = "due"; loadClientBookings(); go("clients"); break;
     case "cl-repeat": { const c = clientList().find(x => x.key === v); const mb = c && repeatBooking(c); if (!mb) break; loadClientBookings(); S.mb = mb; S.tried = false; go("manual"); break; }
@@ -3099,6 +3292,10 @@ document.addEventListener("change", async e => {
   if (e.target.id === "mbDate" && S.mb && e.target.value) { S.mb.date = e.target.value < todayKey() ? todayKey() : e.target.value; S.mb.time = null; S.mb.picked = false; render(true); return; }
   const t = e.target;
   if (t.dataset.d && t.tagName === "SELECT") t.dispatchEvent(new Event("input", { bubbles: true }));
+  if (t.id === "coverFile" && t.files && t.files[0]) {
+    try { const img = await loadImg(t.files[0]); S.dzCover = toJpeg(img, 1200, 420000); render(true); }
+    catch (err) { toast("Не удалось открыть картинку. Попробуйте другой файл."); }
+  }
   if (t.id === "logoFile" && t.files && t.files[0]) {
     S.dirty = true; S.draftErr = "";
     const draft = S.draft;
@@ -3255,7 +3452,8 @@ async function book() {
     services, serviceNames: services.map(x => svcById(x).name), total: Math.round(sumFor(services, artist)),
     name: fullName(f.name, f.surname), phone: f.phone.trim().slice(0, 25), note: f.note.trim().slice(0, 250),
     status: SET.autoConfirm === false ? "pending" : "confirmed", created: now, updated: now, ...(chair ? { chair: true } : {}),
-    consent: PD_VER + " " + new Date(now).toISOString().slice(0, 16)   // proof of the separate consent (152-ФЗ)
+    consent: PD_VER + " " + new Date(now).toISOString().slice(0, 16),   // proof of the separate consent (152-ФЗ)
+    ...(LOG_ON ? { log: [logLine("new", S.moveFrom ? "онлайн, перенос" : "онлайн")] } : {})
   };
   S.saving = true; render(true);
   const save = async (claims = true) => {
@@ -3286,7 +3484,11 @@ async function book() {
       if (taken) throw Object.assign(new Error("taken"), { taken: true });
       data.status = SET.autoConfirm === false ? "pending" : "confirmed";
       // time is free — save without the guard (e.g. database rules not updated yet); last resort: older rules without the consent field
-      try { await trySave(false); } catch (e2) { if (!denied(e2)) throw e2; delete data.consent; data.status = SET.autoConfirm === false ? "pending" : "confirmed"; await trySave(false); }
+      try { await trySave(false); } catch (e2) {
+        if (!denied(e2)) throw e2;
+        let ok = false;
+        if (data.log) { delete data.log; LOG_ON = false; data.status = SET.autoConfirm === false ? "pending" : "confirmed"; try { await trySave(false); ok = true; } catch (e3) { if (!denied(e3)) throw e3; } }
+        if (!ok) { delete data.consent; data.status = SET.autoConfirm === false ? "pending" : "confirmed"; await trySave(false); } }
     }
   } catch (err) {
     S.saving = false;
@@ -3299,7 +3501,7 @@ async function book() {
   if (pushSupported() && Notification.permission === "granted") clientRemind(id, false);
   const moved = S.moveFrom && MY[S.moveFrom] && MY[S.moveFrom].status !== "cancelled" ? S.moveFrom : null;
   if (moved) {   // «Перенести»: the new time is saved — now free the old one
-    try { const bt = writeBatch(db); bt.update(SD("bookings", moved), { status: "cancelled", updated: Date.now() }); bt.delete(SD("busy", moved)); await bt.commit(); pushEvent(moved, "cancel", "client"); }
+    try { await logged(async () => { const bt = writeBatch(db); bt.update(SD("bookings", moved), withLog({ status: "cancelled", updated: Date.now() }, "cancel", "перенос на " + shortDate(data.date) + " " + hm(data.start))); bt.delete(SD("busy", moved)); await bt.commit(); }); pushEvent(moved, "cancel", "client"); }
     catch (e) { toast("Новое время сохранено, но старую запись отменить не удалось — отмените её в «Мои записи»"); }
   }
   S.lastBooked = false; S.bookTab = "upcoming";
@@ -3308,10 +3510,12 @@ async function book() {
 }
 async function cancelBooking(id) {
   try {
-    const batch = writeBatch(db);
-    batch.update(SD("bookings", id), { status: "cancelled", updated: Date.now() });
-    batch.delete(SD("busy", id));
-    await batch.commit();
+    await logged(async () => {
+      const batch = writeBatch(db);
+      batch.update(SD("bookings", id), withLog({ status: "cancelled", updated: Date.now() }, "cancel"));
+      batch.delete(SD("busy", id));
+      await batch.commit();
+    });
     pushEvent(id, "cancel", S.mode === "owner" ? "staff" : "client");
     toast("Запись отменена");
   } catch (err) { toast(errText(err)); }
@@ -3321,11 +3525,13 @@ async function moveBooking(id, artist) {
   const b = findBooking(id);
   if (!b || !artistFree(artist, b.date, b.start, b.dur, b.id)) { toast("У этого мастера уже занято"); render(true); return; }
   try {
-    const batch = writeBatch(db);
     const svcs = (b.services || []).filter(svcById);
-    batch.update(SD("bookings", id), Object.assign({ artist, anyArtist: false, updated: Date.now() }, svcs.length ? { total: Math.round(sumFor(svcs, artist)) } : {}));
-    batch.update(SD("busy", id), { artist });
-    await batch.commit();
+    await logged(async () => {
+      const batch = writeBatch(db);
+      batch.update(SD("bookings", id), withLog(Object.assign({ artist, anyArtist: false, updated: Date.now() }, svcs.length ? { total: Math.round(sumFor(svcs, artist)) } : {}), "master", artistName(b.artist) + " → " + artistName(artist)));
+      batch.update(SD("busy", id), { artist });
+      await batch.commit();
+    });
     pushEvent(id, "move", "staff");
     toast("Запись передана: " + artistName(artist));
   } catch (err) { toast(errText(err)); }

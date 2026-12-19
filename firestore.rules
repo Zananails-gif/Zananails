@@ -54,7 +54,8 @@ service cloud.firestore {
       allow list: if mainOwner() || (myArtist() != '' && (resource.data.artist == myArtist() || get(/databases/$(database)/documents/settings/salon).data.get('shareView', false) == true));
 
       allow create: if
-        request.resource.data.keys().hasOnly(['date','start','dur','artist','anyArtist','services','serviceNames','total','name','phone','note','status','created','updated','chair','consent'])
+        request.resource.data.keys().hasOnly(['date','start','dur','artist','anyArtist','services','serviceNames','total','name','phone','note','status','created','updated','chair','consent','log'])
+        && request.resource.data.get('log', []) is list && request.resource.data.get('log', []).size() <= 40
           && (!request.resource.data.keys().hasAny(['consent']) || (request.resource.data.consent is string && request.resource.data.consent.size() <= 40))
         && request.resource.data.get('chair', false) is bool
         && (request.resource.data.status == 'pending'
@@ -77,12 +78,14 @@ service cloud.firestore {
         || (
           resource.data.status != 'cancelled'
           && request.resource.data.status == 'cancelled'
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updated'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updated','log'])
+          && request.resource.data.get('log', []) is list && request.resource.data.get('log', []).size() <= 40
         )
         || (
           myArtist() != ''
           && (resource.data.artist == myArtist() || (get(/databases/$(database)/documents/settings/salon).data.get('shareView', false) == true && get(/databases/$(database)/documents/settings/salon).data.get('shareEdit', false) == true))
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updated','date','start','dur','artist','anyArtist','services','serviceNames','total','chair'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updated','date','start','dur','artist','anyArtist','services','serviceNames','total','chair','log'])
+          && request.resource.data.get('log', []) is list && request.resource.data.get('log', []).size() <= 40
           && request.resource.data.status in ['pending', 'confirmed', 'cancelled']
           && (request.resource.data.artist == resource.data.artist || (get(/databases/$(database)/documents/settings/salon).data.get('shareView', false) == true && get(/databases/$(database)/documents/settings/salon).data.get('shareEdit', false) == true))
           && request.resource.data.date is string && request.resource.data.date.size() == 10
@@ -285,7 +288,8 @@ service cloud.firestore {
         allow list: if sOwner() || (sArtist() != '' && (resource.data.artist == sArtist() || get(/databases/$(database)/documents/salons/$(sid)/settings/salon).data.get('shareView', false) == true));
 
         allow create: if sActive()
-          && request.resource.data.keys().hasOnly(['date','start','dur','artist','anyArtist','services','serviceNames','total','name','phone','note','status','created','updated','chair','consent'])
+          && request.resource.data.keys().hasOnly(['date','start','dur','artist','anyArtist','services','serviceNames','total','name','phone','note','status','created','updated','chair','consent','log'])
+        && request.resource.data.get('log', []) is list && request.resource.data.get('log', []).size() <= 40
           && (!request.resource.data.keys().hasAny(['consent']) || (request.resource.data.consent is string && request.resource.data.consent.size() <= 40))
           && request.resource.data.get('chair', false) is bool
           && (request.resource.data.status == 'pending'
@@ -308,12 +312,14 @@ service cloud.firestore {
           || (
             resource.data.status != 'cancelled'
             && request.resource.data.status == 'cancelled'
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updated'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updated','log'])
+          && request.resource.data.get('log', []) is list && request.resource.data.get('log', []).size() <= 40
           )
           || (
             sArtist() != ''
             && (resource.data.artist == sArtist() || (get(/databases/$(database)/documents/salons/$(sid)/settings/salon).data.get('shareView', false) == true && get(/databases/$(database)/documents/salons/$(sid)/settings/salon).data.get('shareEdit', false) == true))
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updated','date','start','dur','artist','anyArtist','services','serviceNames','total','chair'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updated','date','start','dur','artist','anyArtist','services','serviceNames','total','chair','log'])
+          && request.resource.data.get('log', []) is list && request.resource.data.get('log', []).size() <= 40
             && request.resource.data.status in ['pending', 'confirmed', 'cancelled']
             && (request.resource.data.artist == resource.data.artist || (get(/databases/$(database)/documents/salons/$(sid)/settings/salon).data.get('shareView', false) == true && get(/databases/$(database)/documents/salons/$(sid)/settings/salon).data.get('shareEdit', false) == true))
             && request.resource.data.date is string && request.resource.data.date.size() == 10
