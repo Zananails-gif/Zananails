@@ -257,6 +257,36 @@ function chairFree(date, start, dur, ignoreId) {
   const n = BUSY.filter(b => b.chair && b.id !== ignoreId && b.date === date && start < b.start + b.dur && b.start < start + dur).length;
   return n < ((SET && SET.pediChairs) || 1);
 }
+/* ---- «Какое время видят клиенты»: каждые 30 минут / оптимальное (отрезками) / фиксированное ----
+   SET.slots = { mode: "step"|"opt"|"fixed", len: 0 (авто) | минуты, after: true, fixed: { "1": [600, 720] }, dates: { "2026-12-31": [540] } }
+   SET.slotArt = { a1: { mode } } — свой режим у мастера */
+function slotCfg(aid) {
+  const s = (SET && SET.slots) || {}, o = aid && SET.slotArt && SET.slotArt[aid];
+  return o && o.mode ? Object.assign({}, s, { mode: o.mode }) : s;
+}
+// «Авто»: средняя длительность записей (или услуг), округлённая до 30 минут, от 1 до 3 часов
+function autoLen() {
+  const d = BUSY.filter(b => !b.brk && b.dur > 0).map(b => b.dur);
+  const src = d.length >= 5 ? d : ((SET && SET.services) || []).filter(x => x.dur >= 30).map(x => x.dur);
+  if (!src.length) return 120;
+  const avg = src.reduce((a, b) => a + b, 0) / src.length;
+  return Math.min(180, Math.max(60, Math.round(avg / 30) * 30));
+}
+const fixedFor = (date, sl = (SET && SET.slots) || {}) => {
+  const l = (sl.dates && sl.dates[date]) || (sl.fixed && sl.fixed[dateOf(date).getDay()]);
+  return Array.isArray(l) && l.length ? l : null;
+};
+// start times a client may pick with this master on this day; null = any free time on the 30-minute grid
+function clientStarts(aid, date) {
+  const c = slotCfg(aid), w = workHours(aid, date);
+  if (!w) return [];
+  if (c.mode === "fixed") { const f = fixedFor(date); if (f) return f.filter(t => t >= w[0] && t < w[1]); }
+  if (c.mode !== "opt" && c.mode !== "fixed") return null;
+  const L = Number(c.len) || autoLen(), out = new Set();
+  for (let t = w[0]; t < w[1]; t += L) out.add(t);
+  if (c.after !== false) BUSY.forEach(b => { if (b.artist === aid && b.date === date) { const e = b.start + b.dur; if (e > w[0] && e < w[1]) out.add(e); } });
+  return [...out];
+}
 function slotsFor(date, artist, dur, needChair = selNeedsChair(), staff = false, ignoreId) {
   if (!SET || !dur) return [];
   const arts = artist === "any" ? SET.artists.map(a => a.id) : [artist];
@@ -270,10 +300,16 @@ function slotsFor(date, artist, dur, needChair = selNeedsChair(), staff = false,
   if (staff) minStart = date < todayKey() ? 1e9 : 0;
   else { const e = new Date(Date.now() + ((SET && SET.leadMin) ?? 120) * 60e3), ek = keyOf(e);
     minStart = date < ek ? 1e9 : date === ek ? e.getHours() * 60 + e.getMinutes() : 0; }
-  for (let t = lo; t + dur <= hi; t += STEP) {
-    if (t < minStart) continue;
+  // clients see only the salon's chosen start times (optimal blocks or fixed times); staff see every 30 minutes
+  const lists = {}; let grid = staff;
+  if (!staff) arts.forEach(a => { lists[a] = clientStarts(a, date); if (lists[a] === null) grid = true; });
+  const times = new Set();
+  if (grid) for (let t = lo; t + dur <= hi; t += STEP) times.add(t);
+  if (!staff) arts.forEach(a => (lists[a] || []).forEach(t => times.add(t)));
+  for (const t of [...times].sort((x, y) => x - y)) {
+    if (t < minStart || t + dur > hi) continue;
     if (needChair && !chairFree(date, t, dur, ignoreId)) continue;
-    const ok = arts.some(a => canTake(a, date, t, dur, staff, ignoreId));
+    const ok = arts.some(a => (staff || !lists[a] || lists[a].includes(t)) && canTake(a, date, t, dur, staff, ignoreId));
     if (ok) out.push(t);
   }
   return out;
@@ -2706,6 +2742,54 @@ const ICON_SHIELD = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none"
 const dualCard = () => S.mode === "owner" && DUAL_ART && ROLE === "master" ? `<div class="card stack dual-card"><div class="row" style="gap:10px">${ICON_SHIELD}<b>Вы также администратор</b></div>
   <span class="small">Откройте весь салон: записи всех мастеров, клиентов, отчёты и настройки. Вернуться в свой кабинет можно в любой момент.</span>
   <button class="btn" data-act="role-switch">Перейти в режим администратора</button><span class="tiny">Приложение запомнит выбор на этом телефоне</span></div>` : "";
+const SL_LENS = [0, 60, 90, 120, 150, 180];
+const lenTxt = m => String(m / 60).replace(".", ",") + " ч";
+function slotCard(D) {
+  const sl = D.slots || {}, mode = sl.mode || "step", L = Number(sl.len) || 0, al = autoLen(), eff = L || al;
+  const opt = (v, t, d) => `<button type="button" class="sl-opt${mode === v ? " on" : ""}" data-act="sl-mode" data-v="${v}" aria-pressed="${mode === v}"><span class="sl-dot" aria-hidden="true"></span><span class="stack" style="gap:2px;text-align:left;min-width:0"><b>${t}</b><span class="tiny muted">${d}</span></span></button>`;
+  const ex = []; for (let t = D.open; t + 30 <= D.close && ex.length < 7; t += eff) ex.push(hm(t));
+  const arts = D.artists || [], sa = D.slotArt || {};
+  return `<div class="card stack" id="slotCard">
+    <h2 class="h2">Какое время видят клиенты</h2>
+    ${opt("step", "Каждые 30 минут", "Любое свободное время.")}
+    ${opt("opt", "Оптимальное время", "День делится на отрезки, чтобы между записями не было «дыр».")}
+    ${mode !== "step" ? `<div class="stack sl-sub">
+      <span class="small" style="font-weight:700">Отрезок${mode === "fixed" ? " (для дней без фиксированного времени)" : ""}</span>
+      <div class="chips" role="group" aria-label="Отрезок">${SL_LENS.map(m => `<button type="button" class="chip${L === m ? " on" : ""}" data-act="sl-len" data-v="${m}" aria-pressed="${L === m}">${m ? lenTxt(m) : "Авто · " + lenTxt(al)}</button>`).join("")}</div>
+      <span class="tiny muted">${L ? "" : "Авто — по средней длительности записей и услуг. "}Сейчас: ${lenTxt(eff)}, начало с ${hm(D.open)} → ${ex.join(", ")}.</span>
+      <label class="sl-row" for="slAfter"><span class="small">Также предлагать время сразу после других записей</span><input type="checkbox" id="slAfter" class="switch" ${sl.after !== false ? "checked" : ""}></label>
+    </div>` : ""}
+    ${opt("fixed", "Фиксированное время", "Вы сами задаёте время по дням недели и на определённые даты.")}
+    ${mode === "fixed" ? fxEditor(D) : ""}
+    ${arts.length > 1 || mode !== "step" ? `<details class="card stack" style="padding:10px 14px" ${S.slArtOpen ? "open" : ""} data-slart-box="1"><summary class="small" style="font-weight:700;cursor:pointer">Свой режим у мастеров</summary>
+      ${arts.map(a => `<label class="field" for="sla-${esc(a.id)}" style="margin-top:8px">${esc(a.name || "Мастер")}
+        <select id="sla-${esc(a.id)}" data-slart="${esc(a.id)}"><option value="">как в салоне</option>${[["step", "каждые 30 минут"], ["opt", "оптимальное время"], ["fixed", "фиксированное время"]].map(([v, l]) => `<option value="${v}" ${(sa[a.id] || {}).mode === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>`).join("")}
+    </details>` : ""}
+    <span class="tiny muted">Вы и мастера в кабинете по-прежнему можете записать клиента на любое время.</span>
+  </div>`;
+}
+function fxEditor(D) {
+  const sl = D.slots || {}, tk = todayKey();
+  const dates = Object.keys(sl.dates || {}).filter(k => k >= tk).sort();
+  let sel = S.fxSel || "w1"; if (sel[0] === "d" && !dates.includes(sel.slice(1))) sel = "w1";
+  const isW = sel[0] === "w", key = sel.slice(1);
+  const list = ((isW ? (sl.fixed || {})[key] : (sl.dates || {})[key]) || []).slice().sort((a, b) => a - b);
+  const dl = k => { const d = dateOf(k); return d.getDate() + " " + MONG[d.getMonth()] + ", " + DOW[d.getDay()].toLowerCase(); };
+  return `<div class="stack sl-sub fx">
+    <span class="small" style="font-weight:700">По дням недели</span>
+    <div class="fx-days" role="group" aria-label="День недели">${[1, 2, 3, 4, 5, 6, 0].map(d => `<button type="button" class="${sel === "w" + d ? "on" : ""}${D.closedDays.includes(d) ? " off" : ""}" data-act="fx-sel" data-v="w${d}" aria-pressed="${sel === "w" + d}">${DOW[d]}${((sl.fixed || {})[d] || []).length ? "<i aria-hidden='true'></i>" : ""}</button>`).join("")}</div>
+    <span class="small" style="font-weight:700">Определённые дни</span>
+    <div class="chips">${dates.map(k => `<button type="button" class="chip${sel === "d" + k ? " on" : ""}" data-act="fx-sel" data-v="d${k}" aria-pressed="${sel === "d" + k}">${esc(dl(k))}</button>`).join("")}
+      <span class="fx-add"><input type="date" id="fxDate" min="${tk}" aria-label="Дата"><button type="button" class="btn ghost sm" data-act="fx-adddate">+ Дата</button></span></div>
+    <div class="fx-box stack">
+      <b class="small">${isW ? esc(DOWL[Number(key)]) : esc(dl(key))} — клиенты могут начать в:</b>
+      <div class="chips">${list.length ? list.map(t => `<span class="fx-t">${hm(t)}<button type="button" data-act="fx-del" data-v="${t}" aria-label="Убрать ${hm(t)}">${ICON.x || "×"}</button></span>`).join("") : `<span class="tiny muted">${isW && D.closedDays.includes(Number(key)) ? "Выходной." : "Времени нет — в этот день работает «Оптимальное время»."}</span>`}</div>
+      <div class="fx-add"><input type="time" id="fxTime" step="900" aria-label="Время"><button type="button" class="btn ghost sm" data-act="fx-add">+ Добавить время</button></div>
+      ${isW ? (list.length ? `<button type="button" class="linkbtn small" data-act="fx-copy">Копировать на все рабочие дни</button>` : "") : `<button type="button" class="linkbtn small" data-act="fx-deldate">Удалить эту дату</button>`}
+      ${!isW ? `<span class="tiny muted">Дата важнее дня недели: в этот день клиенты увидят только это время.</span>` : ""}
+    </div>
+  </div>`;
+}
 function vSettings() {
   if (!S.draft || !S.dirty) {
     S.draft = clone(SET); S.dirty = false;
@@ -2766,6 +2850,7 @@ function vSettings() {
     <div class="field">Выходные дни (нажмите, чтобы выбрать)
       <div class="daypick" role="group" aria-label="Выходные дни">${order.map(d => `<button data-act="dayoff" data-v="${d}" aria-pressed="${D.closedDays.includes(d)}">${DOW[d]}</button>`).join("")}</div></div>
   </div>
+  ${slotCard(D)}
   <div class="card stack">
     <h2 class="h2">Подтверждение записей</h2>
     <label class="tick" for="dAuto"><input id="dAuto" type="checkbox" ${D.autoConfirm !== false ? "checked" : ""}> Подтверждать записи автоматически</label>
@@ -3396,6 +3481,24 @@ document.addEventListener("click", async e => {
     case "install": if (S.installEvt) { S.installEvt.prompt(); try { await S.installEvt.userChoice; } catch (er) {} S.installEvt = null; render(true); } break;
     case "hide-install": S.hideInstall = true; lsSet("nb-install-hide", true); render(true); break;
     /* settings editing */
+    case "sl-mode": case "sl-len": case "fx-sel": case "fx-add": case "fx-del": case "fx-copy": case "fx-adddate": case "fx-deldate": {
+      const act = el.dataset.act, D = S.draft; if (!D) break;
+      const sl = D.slots = Object.assign({ mode: "step", len: 0, after: true, fixed: {}, dates: {} }, D.slots || {});
+      sl.fixed = Object.assign({}, sl.fixed); sl.dates = Object.assign({}, sl.dates);
+      const sel = S.fxSel || "w1", isW = sel[0] === "w", key = sel.slice(1), bag = isW ? sl.fixed : sl.dates;
+      if (act === "sl-mode") sl.mode = v;
+      else if (act === "sl-len") sl.len = Number(v) || 0;
+      else if (act === "fx-sel") { S.fxSel = v; render(true); break; }
+      else if (act === "fx-add") { const m = parseHM((document.getElementById("fxTime") || {}).value || "");
+        if (m == null) { toast("Выберите время"); break; }
+        bag[key] = [...new Set((bag[key] || []).concat(m))].sort((a, b) => a - b); }
+      else if (act === "fx-del") { bag[key] = (bag[key] || []).filter(t => t !== Number(v)); if (!bag[key].length) delete bag[key]; }
+      else if (act === "fx-copy") { [0, 1, 2, 3, 4, 5, 6].forEach(d => { if (!D.closedDays.includes(d) && String(d) !== key) sl.fixed[d] = (sl.fixed[key] || []).slice(); }); toast("Скопировано на все рабочие дни"); }
+      else if (act === "fx-adddate") { const k = (document.getElementById("fxDate") || {}).value || "";
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(k) || k < todayKey()) { toast("Выберите дату"); break; }
+        if (!sl.dates[k]) sl.dates[k] = []; S.fxSel = "d" + k; }
+      else if (act === "fx-deldate") { delete sl.dates[key]; S.fxSel = "w1"; }
+      S.dirty = true; S.draftErr = ""; render(true); break; }
     case "dayoff": {
       const d = Number(v), D = S.draft;
       D.closedDays = D.closedDays.includes(d) ? D.closedDays.filter(x => x !== d) : D.closedDays.concat(d);
@@ -3454,6 +3557,9 @@ document.addEventListener("input", e => {
   else if (t.id === "cuAgree") S.cust.agree = t.checked;
   else if (t.id === "lPw") S.login.pw = t.value;
   else if (t.id === "wTitle" && S.workDraft) S.workDraft.title = t.value;
+  else if (t.id === "slAfter" && S.draft) { S.draft.slots = Object.assign({ mode: "step" }, S.draft.slots, { after: t.checked }); S.dirty = true; refreshChrome(); }
+  else if (t.dataset.slart && S.draft) { const sa = S.draft.slotArt = Object.assign({}, S.draft.slotArt); S.slArtOpen = true;
+    if (t.value) sa[t.dataset.slart] = { mode: t.value }; else delete sa[t.dataset.slart]; S.dirty = true; refreshChrome(); }
   else if (t.dataset.d && S.draft) {
     const D = S.draft, p = t.dataset.d.split(":");
     if (["name", "area", "phone", "telegram", "max", "opName", "opInn", "opEmail"].includes(p[0])) D[p[0]] = t.value;
@@ -3505,7 +3611,7 @@ document.addEventListener("change", async e => {
   if (e.target.id === "rsDate" && S.rs && e.target.value) { S.rs.date = e.target.value < todayKey() ? todayKey() : e.target.value; S.rs.time = null; render(true); return; }
   if (e.target.id === "mbDate" && S.mb && e.target.value) { S.mb.date = e.target.value < todayKey() ? todayKey() : e.target.value; S.mb.time = null; S.mb.picked = false; render(true); return; }
   const t = e.target;
-  if (t.dataset.d && t.tagName === "SELECT") t.dispatchEvent(new Event("input", { bubbles: true }));
+  if ((t.dataset.d || t.dataset.slart) && t.tagName === "SELECT") t.dispatchEvent(new Event("input", { bubbles: true }));
   if (t.id === "coverFile" && t.files && t.files[0]) {
     try { const img = await loadImg(t.files[0]); S.dzCover = toJpeg(img, 1200, 420000); render(true); }
     catch (err) { toast("Не удалось открыть картинку. Попробуйте другой файл."); }
@@ -3778,6 +3884,12 @@ async function saveSettings() {
     if (staff[a.email]) return fail("Один и тот же email указан у двух мастеров");
     staff[a.email] = a.id;
   }
+  if (D.slots) { const sl = D.slots, tk = todayKey(), cl = l => [...new Set((l || []).map(Number).filter(t => t >= 0 && t < 1440))].sort((a, b) => a - b).slice(0, 48);
+    const fx = {}, dt = {}; Object.keys(sl.fixed || {}).forEach(d => { const l = cl(sl.fixed[d]); if (l.length && /^[0-6]$/.test(d)) fx[d] = l; });
+    Object.keys(sl.dates || {}).forEach(k => { const l = cl(sl.dates[k]); if (l.length && k >= tk) dt[k] = l; });
+    D.slots = { mode: ["step", "opt", "fixed"].includes(sl.mode) ? sl.mode : "step", len: SL_LENS.includes(Number(sl.len)) ? Number(sl.len) : 0, after: sl.after !== false, fixed: fx, dates: dt };
+    if (D.slots.mode === "fixed" && !Object.keys(fx).length && !Object.keys(dt).length) return fail("Добавьте хотя бы одно фиксированное время или выберите другой режим"); }
+  if (D.slotArt) { const sa = {}; Object.keys(D.slotArt).forEach(a => { const m = (D.slotArt[a] || {}).mode; if (D.artists.some(x => x.id === a) && ["step", "opt", "fixed"].includes(m)) sa[a] = { mode: m }; }); D.slotArt = sa; }
   const pub = Object.assign({}, D, { artists: D.artists.map(a => ({ id: a.id, name: a.name })), updated: Date.now() });
   S.saving = true; S.draftErr = ""; refreshChrome();
   try {

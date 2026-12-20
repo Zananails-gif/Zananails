@@ -413,3 +413,23 @@ textarea{font:inherit;font-size:16px;border:1px solid var(--line2);border-radius
 .cust-box .btn{margin:0}
 .cust-ico{width:84px;height:84px;border-radius:42px;background:var(--accent-soft, #F1DCE3);color:var(--accent);display:flex;align-items:center;justify-content:center}
 .acct-ok{width:22px;height:22px;border-radius:11px;background:#E3F1E8;color:#2F7A4F;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+/* «Какое время видят клиенты» */
+.sl-opt{display:flex;gap:12px;align-items:flex-start;width:100%;padding:12px;border-radius:14px;border:1px solid var(--line);background:var(--surface);color:var(--fg);font:inherit;text-align:left;cursor:pointer}
+.sl-opt.on{border:2px solid var(--accent);background:var(--accent-soft)}
+.sl-dot{width:22px;height:22px;border-radius:11px;border:2px solid var(--muted);flex-shrink:0;display:flex;align-items:center;justify-content:center}
+.sl-opt.on .sl-dot{border-color:var(--accent)}
+.sl-opt.on .sl-dot::after{content:"";width:12px;height:12px;border-radius:6px;background:var(--accent)}
+.sl-sub{padding-left:14px;gap:8px}
+.sl-sub .chips{flex-wrap:wrap;overflow:visible}
+.sl-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px}
+.sl-row input{width:22px;height:22px;accent-color:var(--accent);flex-shrink:0}
+.fx-days{display:flex;gap:4px}
+.fx-days button{flex:1;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--surface);font:inherit;font-size:13px;font-weight:700;color:var(--fg);position:relative}
+.fx-days button.off{color:var(--muted);background:var(--bg)}
+.fx-days button.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.fx-days i{position:absolute;bottom:5px;left:50%;width:5px;height:5px;margin-left:-2.5px;border-radius:3px;background:currentColor}
+.fx-box{padding:12px;border-radius:12px;background:var(--bg);gap:8px}
+.fx-t{display:inline-flex;align-items:center;gap:2px;height:38px;padding:0 4px 0 14px;border-radius:19px;border:1px solid var(--line);background:var(--surface);font-weight:700;font-size:14px}
+.fx-t button{width:34px;height:34px;border:0;background:none;color:var(--muted);font-size:18px;border-radius:17px}
+.fx-add{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.fx-add input{height:40px;border-radius:10px;border:1px solid var(--line);padding:0 10px;font:inherit;background:var(--surface);color:var(--fg)}
