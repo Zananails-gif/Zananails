@@ -433,3 +433,17 @@ textarea{font:inherit;font-size:16px;border:1px solid var(--line2);border-radius
 .fx-t button{width:34px;height:34px;border:0;background:none;color:var(--muted);font-size:18px;border-radius:17px}
 .fx-add{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .fx-add input{height:40px;border-radius:10px;border:1px solid var(--line);padding:0 10px;font:inherit;background:var(--surface);color:var(--fg)}
+/* manual booking: own length and exact time */
+.dur-step{display:flex;align-items:center;gap:10px}
+.dur-btn{width:48px;height:48px;border-radius:24px;border:1px solid var(--line2);background:var(--surface);color:var(--fg);font-size:24px;font-weight:700;flex-shrink:0}
+.dur-btn:disabled{opacity:.4}
+.exact-row{display:flex;align-items:center;gap:10px}
+.exact-row input{flex:1;font-size:18px;font-weight:800}
+.exact-row input.on{border:2px solid var(--accent)}
+.ok-box{display:flex;gap:8px;align-items:center;padding:10px 12px;border-radius:12px;background:#E3F1E8;color:#1F5A37;font-size:13px;font-weight:600}
+.ok-box svg{width:18px;height:18px;flex-shrink:0}
+.warn-box{gap:8px;padding:12px;border-radius:12px;background:#FDF0E6;border:1px solid #E8B98F;color:#5E3A1E}
+.warn-box b{color:#7A3B0C;font-size:14px}
+.warn-box .btn{margin:0;background:var(--surface)}
+@media (prefers-color-scheme: dark){.ok-box{background:#1E3A2A;color:#BFE6CC}
+.warn-box{background:#3A2618;border-color:#7A4E2C;color:#F2D3B8}.warn-box b{color:#FFD9B5}}

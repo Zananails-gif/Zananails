@@ -2178,15 +2178,38 @@ function vJournal() {
   <div class="legend"><span><i style="background:var(--accent-soft);outline:1.5px dashed var(--accent)"></i>Новая, ждёт подтверждения</span><span><i style="background:var(--accent-soft)"></i>Подтверждена</span></div>`;
 }
 /* ---------- staff: add a booking by hand (phone call / walk-in) ---------- */
+/* ---- manual booking: own length (M.dur) and exact time; overlap shown with fixes, or booked anyway (M.force) ---- */
+const mbSvcDur = M => M.sel.filter(svcById).reduce((n, id) => n + svcById(id).dur, 0);
+const mbDur = M => M.dur || mbSvcDur(M);
+const DUR_PRESETS = [60, 90, 120, 180];
+function mbCheck(M) {
+  const dur = mbDur(M), artist = ROLE === "master" ? MY_ARTIST : M.artist;
+  if (!artist || !dur || M.time == null) return null;
+  const t = M.time, end = t + dur, chair = M.sel.some(id => svcById(id) && svcById(id).cat === PEDI_CAT);
+  const hit = BUSY.filter(b => b.artist === artist && b.date === M.date && t < b.start + b.dur && b.start < end).sort((a, b) => a.start - b.start)[0];
+  const chairBad = chair && !chairFree(M.date, t, dur);
+  const w = staffHours(artist, M.date), outside = !w || t < w[0] || end > w[1];
+  if (!hit && !chairBad && !outside) return { ok: true, dur, end };
+  const res = { ok: false, dur, end, hit, chairBad, outside, fixes: [] };
+  if (hit) {
+    if (hit.start > t && hit.start - t >= 15) res.fixes.push({ act: "mb-fixdur", v: hit.start - t, label: `Сократить до ${durTxt(hit.start - t)} (до ${hm(hit.start)})` });
+    const early = hit.start - dur;
+    if (early >= (w ? w[0] : SET.open) && early !== t && artistFree(artist, M.date, early, dur) && (!chair || chairFree(M.date, early, dur))) res.fixes.push({ act: "mb-fixtime", v: early, label: `Начать в ${hm(early)}` });
+    const late = hit.start + hit.dur;
+    if (late + dur <= (w ? w[1] : SET.close) && late !== t && artistFree(artist, M.date, late, dur) && (!chair || chairFree(M.date, late, dur))) res.fixes.push({ act: "mb-fixtime", v: late, label: `Начать в ${hm(late)} (после этой записи)` });
+  }
+  return res;
+}
+const busyWho = id => { const l = [].concat(JDAY || [], MASTER_ALL || [], typeof CL_BOOK !== "undefined" && Array.isArray(CL_BOOK) ? CL_BOOK : []); const b = l.find(x => x.id === id); return b && b.name ? b.name : ""; };
 function vManual() {
   const M = S.mb, own = ROLE === "master";
-  const sel = M.sel.filter(svcById), dur = sel.reduce((n, id) => n + svcById(id).dur, 0), total = sumFor(sel, M.artist);
+  const sel = M.sel.filter(svcById), svcDur = mbSvcDur(M), dur = mbDur(M), total = sumFor(sel, M.artist);
   const chair = sel.some(id => svcById(id).cat === PEDI_CAT);
   const slots = M.artist && dur ? slotsFor(M.date, M.artist, dur, chair, true) : [];
   const cats = CATS.filter(c => SET.services.some(x => x.cat === c.id));
   const picked = M.picked && M.time != null;
   const pickedNote = !picked ? "" : !dur ? `<div class="note" style="margin:0">${ICON.info}<span>Время <b>${hm(M.time)}</b>${own ? "" : ", мастер <b>" + esc(artistName(M.artist)) + "</b>"} — выбрано в журнале. Выберите услуги.</span></div>`
-    : slots.includes(M.time) ? "" : `<div class="err-box" role="alert">На ${hm(M.time)} эти услуги не помещаются — у мастера занято${chair ? " или занято педикюрное кресло" : ""}. Выберите другое время ниже.</div>`;
+    : "";
   return `${header("", "Запись клиента", "journal")}
   ${pickedNote}
   ${own ? "" : `<div class="card stack"><b>Мастер</b>${chips("mb-artist", SET.artists.map(a => [a.id, a.name]), M.artist, "Мастер")}</div>`}
@@ -2194,14 +2217,24 @@ function vManual() {
     ${cats.map(c => `<div class="tiny muted" style="font-weight:700;margin-bottom:-4px">${esc(c.id)}</div>
       <div class="list">${SET.services.filter(x => x.cat === c.id).map(x => `<button class="opt" data-act="mb-svc" data-v="${esc(x.id)}" aria-pressed="${M.sel.includes(x.id)}" style="padding:10px 12px">
         <div class="optbody"><b>${esc(x.name)}</b><span class="tiny muted">${esc(durTxt(x.dur))} · ${rub(priceFor(x, M.artist))}</span></div><div class="check">${M.sel.includes(x.id) ? ICON.check : ""}</div></button>`).join("")}</div>`).join("")}
-    ${sel.length ? `<div class="small" style="font-weight:600">Итого: ${esc(durTxt(dur))} · ${rub(total)}</div>` : ""}
+    ${sel.length ? `<div class="small" style="font-weight:600">Итого: ${esc(durTxt(svcDur))} · ${rub(total)}</div>` : ""}
   </div>
+  ${sel.length ? `<div class="card stack" id="mbDurCard"><b>Сколько займёт</b>
+    <div class="dur-step"><button type="button" class="dur-btn" data-act="mb-dur" data-v="-15" aria-label="Меньше на 15 минут" ${dur <= 15 ? "disabled" : ""}>−</button>
+      <span class="stack" style="flex:1;text-align:center;gap:0"><b style="font-size:24px" aria-live="polite">${esc(durTxt(dur))}</b><span class="tiny muted">${M.dur && M.dur !== svcDur ? "по услугам: " + esc(durTxt(svcDur)) : "по услугам"}</span></span>
+      <button type="button" class="dur-btn" data-act="mb-dur" data-v="15" aria-label="Больше на 15 минут" ${dur >= 480 ? "disabled" : ""}>+</button></div>
+    <div class="chips chips-wrap" role="group" aria-label="Длительность">${[...new Set(DUR_PRESETS.concat(dur))].sort((a, b) => a - b).map(m => `<button type="button" class="chip" data-act="mb-durset" data-v="${m}" aria-pressed="${dur === m}">${esc(durTxt(m))}</button>`).join("")}</div>
+    ${M.dur && M.dur !== svcDur ? `<button type="button" class="linkbtn" data-act="mb-durset" data-v="0" style="align-self:flex-start">Вернуть по услугам</button>` : ""}
+  </div>` : ""}
   <div class="card stack"><b>Дата и время</b>
     <label class="field" for="mbDate">Дата<input id="mbDate" type="date" value="${esc(M.date)}" min="${todayKey()}"></label>
     ${!M.artist ? `<div class="small muted">Выберите мастера.</div>` : !dur ? `<div class="small muted">Выберите услуги — покажем свободное время.</div>`
       : isClosed(M.date) ? `<div class="small muted">Выходной день.</div>`
-      : slots.length ? `<div class="slots">${slots.map(t => `<button class="slot" data-act="mb-time" data-v="${t}" aria-pressed="${M.time === t}">${hm(t)}</button>`).join("")}</div>`
-      : `<div class="small muted">На этот день нет свободного времени${chair ? " (или занято педикюрное кресло)" : ""}.</div>`}
+      : `${slots.length ? `<span class="small" style="font-weight:600">Свободное время${own ? "" : " · " + esc(artistName(M.artist))}</span><div class="slots">${slots.map(t => `<button class="slot" data-act="mb-time" data-v="${t}" aria-pressed="${M.time === t && !M.exact}">${hm(t)}</button>`).join("")}</div>`
+        : `<div class="small muted">Свободных получасовых окон нет${chair ? " (или занято педикюрное кресло)" : ""} — укажите точное время.</div>`}
+      <label class="field" for="mbExact">Или точное время
+        <span class="exact-row"><input id="mbExact" type="time" step="300" value="${M.time != null ? hm(M.time) : ""}"${M.exact ? ' class="on"' : ""}>${M.time != null ? `<span class="small muted">до ${hm(M.time + dur)}</span>` : ""}</span></label>
+      ${mbStatus(M)}`}
   </div>
   <div class="card stack"><b>Клиент</b>
     ${M.clientKey ? `<div class="picked"><span class="stack" style="gap:2px"><b>${esc(M.name)}${M.phone ? " · " + esc(M.phone) : ""}</b>${(() => { const c = clientList().find(x => x.key === M.clientKey); return c ? `<span class="tiny">${visitsTxt(c.visits)}${c.note ? " · " + esc(c.note) : ""}</span>` : ""; })()}</span><button class="linkbtn" data-act="mb-unpick">Другой</button></div>
@@ -2214,17 +2247,29 @@ function vManual() {
     <label class="field" for="mbNote">Комментарий (необязательно)<input id="mbNote" maxlength="250" autocomplete="off" value="${esc(M.note)}" placeholder="Например: записалась по телефону"></label>
   </div>`;
 }
-const mbSlotOk = M => { const sel = M.sel.filter(svcById), dur = sel.reduce((n, id) => n + svcById(id).dur, 0);
-  return dur > 0 && slotsFor(M.date, M.artist, dur, sel.some(id => svcById(id).cat === PEDI_CAT), true).includes(M.time); };
-const barManual = () => { const M = S.mb, ok = M && M.artist && M.sel.length && M.time != null && mbSlotOk(M);
-  return `<div class="cta wrap"><button class="btn" style="flex:1" data-act="mb-save" ${!ok || S.saving ? "disabled" : ""}>${S.saving ? "Сохраняем…" : ok ? "Записать на " + hm(M.time) : "Выберите услуги и время"}</button></div>`; };
+function mbStatus(M) {
+  const c = mbCheck(M); if (!c) return "";
+  if (c.ok) return `<div class="ok-box" role="status">${ICON.check}<span>${hm(M.time)}–${hm(c.end)} свободно</span></div>`;
+  const who = c.hit ? busyWho(c.hit.id) : "";
+  const head = c.hit ? `Пересекается с ${c.hit.brk ? "перерывом" : "записью"}${who ? ": " + esc(who) : ""}, ${hm(c.hit.start)}–${hm(c.hit.start + c.hit.dur)}`
+    : c.chairBad ? "Занято педикюрное кресло" : "Вне рабочего времени";
+  const over = c.hit ? Math.min(c.end, c.hit.start + c.hit.dur) - Math.max(M.time, c.hit.start) : 0;
+  return `<div class="warn-box stack" role="alert"><b>${head}</b>
+    ${c.hit ? `<span class="small">${hm(M.time)}–${hm(c.end)} заходит на ${esc(durTxt(over))} в ${c.hit.brk ? "перерыв" : "чужую запись"}.</span>` : c.outside && !c.chairBad ? `<span class="small">Мастер в это время не работает.</span>` : ""}
+    ${c.hit && c.chairBad ? `<span class="small">И педикюрное кресло в это время занято.</span>` : ""}
+    ${c.fixes.map(f => `<button type="button" class="btn ghost sm" data-act="${f.act}" data-v="${f.v}">${esc(f.label)}</button>`).join("")}
+    <label class="consent-row" for="mbForce" style="margin-top:2px"><input type="checkbox" id="mbForce" ${M.force ? "checked" : ""}><span>Всё равно записать${c.hit ? " (наложение)" : ""}</span></label></div>`;
+}
+const mbSlotOk = M => { const c = mbCheck(M); return !!c && (c.ok || !!M.force); };
+const barManual = () => { const M = S.mb, ok = M && M.artist && M.sel.length && M.time != null && mbSlotOk(M), c = ok && mbCheck(M);
+  return `<div class="cta wrap"><button class="btn" style="flex:1" data-act="mb-save" ${!ok || S.saving ? "disabled" : ""}>${S.saving ? "Сохраняем…" : ok ? "Записать на " + hm(M.time) + " · " + durTxt(mbDur(M)) + (c && !c.ok ? " · с наложением" : "") : M && M.sel.length && M.time != null && mbCheck(M) ? "Время пересекается — выберите вариант выше" : "Выберите услуги и время"}</button></div>`; };
 async function saveManual() {
   const M = S.mb; S.tried = true;
   if (!M.name.trim()) { render(true); const e = document.getElementById("mbName"); if (e) e.focus(); return; }
-  const sel = M.sel.filter(svcById), dur = sel.reduce((n, id) => n + svcById(id).dur, 0);
+  const sel = M.sel.filter(svcById), dur = Math.min(480, Math.max(5, Math.round(mbDur(M))));
   const chair = sel.some(id => svcById(id).cat === PEDI_CAT);
-  const artist = ROLE === "master" ? MY_ARTIST : M.artist;
-  if (!artist || !artistFree(artist, M.date, M.time, dur) || (chair && !chairFree(M.date, M.time, dur))) { toast("Это время уже занято. Выберите другое."); M.time = null; render(true); return; }
+  const artist = ROLE === "master" ? MY_ARTIST : M.artist, c = mbCheck(M);
+  if (!artist || !c || (!c.ok && !M.force)) { toast("Это время пересекается с другой записью. Выберите другое или отметьте «Всё равно записать»."); render(true); return; }
   const id = doc(SC("bookings")).id, now = Date.now();
   const data = { date: M.date, start: M.time, dur, artist, anyArtist: false, services: sel, serviceNames: sel.map(x => svcById(x).name),
     total: Math.round(sumFor(sel, artist)), name: fullName(M.name, M.surname), phone: M.phone.trim().slice(0, 25),
@@ -3403,7 +3448,11 @@ document.addEventListener("click", async e => {
     case "mb-at": { const [aid, t] = v.split("|");
       if (ROLE === "master" && aid !== MY_ARTIST) break;
       loadClientBookings(); S.mb = { artist: aid, sel: [], date: S.jDate, time: +t, picked: true, name: "", phone: "", note: "" }; S.tried = false; go("manual"); break; }
-    case "mb-time": if (S.mb) { S.mb.time = +v; S.mb.picked = false; render(true); } break;
+    case "mb-time": if (S.mb) { S.mb.time = +v; S.mb.picked = false; S.mb.exact = false; S.mb.force = false; render(true); } break;
+    case "mb-dur": if (S.mb) { S.mb.dur = Math.min(480, Math.max(15, mbDur(S.mb) + Number(v))); S.mb.force = false; render(true); } break;
+    case "mb-durset": if (S.mb) { S.mb.dur = Number(v) || null; S.mb.force = false; render(true); } break;
+    case "mb-fixdur": if (S.mb) { S.mb.dur = Number(v); S.mb.force = false; render(true); } break;
+    case "mb-fixtime": if (S.mb) { S.mb.time = Number(v); S.mb.exact = true; S.mb.force = false; render(true); } break;
     case "mb-save": saveManual(); break;
     case "jday": S.jDate = addDays(S.jDate, Number(v)); watchJday(); render(true); break;
     case "sc-open": { const k = S.jDate < todayKey() ? todayKey() : S.jDate;
@@ -3609,6 +3658,8 @@ document.addEventListener("change", async e => {
     render(true); return; }
   if (e.target.id === "rsDur" && S.rs) { S.rs.dur = +e.target.value; render(true); return; }
   if (e.target.id === "rsDate" && S.rs && e.target.value) { S.rs.date = e.target.value < todayKey() ? todayKey() : e.target.value; S.rs.time = null; render(true); return; }
+  if (e.target.id === "mbExact" && S.mb) { const m = parseHM(e.target.value); if (m != null) { S.mb.time = m; S.mb.exact = true; S.mb.picked = false; S.mb.force = false; render(true); } return; }
+  if (e.target.id === "mbForce" && S.mb) { S.mb.force = e.target.checked; render(true); return; }
   if (e.target.id === "mbDate" && S.mb && e.target.value) { S.mb.date = e.target.value < todayKey() ? todayKey() : e.target.value; S.mb.time = null; S.mb.picked = false; render(true); return; }
   const t = e.target;
   if ((t.dataset.d || t.dataset.slart) && t.tagName === "SELECT") t.dispatchEvent(new Event("input", { bubbles: true }));
