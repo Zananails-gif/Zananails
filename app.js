@@ -2244,7 +2244,7 @@ function jDayStrip(k) {
   return `<div class="days jdays" role="group" aria-label="Выбор дня">${h}</div>`;
 }
 function vJournal() {
-  const k = S.jDate, H = 56;
+  const k = S.jDate, H = 88;
   const day = JDAY.filter(b => b.status !== "cancelled");
   const dayBrk = BUSY.filter(x => x.brk && x.date === k);
   let OPEN = SET.open, CLOSE = SET.close;
@@ -2266,7 +2266,7 @@ function vJournal() {
     const cn = (CLIENT_DOCS[clientKey(b.name, b.phone).slice(0, 60)] || {}).note || "";
     const tint = col ? `;background:${col}33;box-shadow:inset 4px 0 0 ${col};color:var(--fg)` : "";
     const icons = (cn ? `<i class="ji" aria-label="Есть заметка">${ICON.note}</i>` : "") + (ph ? `<i class="ji" aria-label="Есть фото">${ICON.cam}</i>` : "") + (bn.pay ? `<i class="ji paid">оплачено</i>` : "");
-    return `<button class="appt ${cls}" data-act="open" data-v="${esc(b.id)}" style="top:${(b.start - OPEN) / 60 * H + 2}px;height:${Math.max(22, b.dur / 60 * H - 4)}px;left:calc(44px + ${i} * ${colW} + 3px);width:calc(${colW} - 6px)${tint}" aria-label="${esc(b.name)}, ${hm(b.start)}, ${esc(svcs)}">
+    return `<button class="appt ${cls}" data-act="open" data-v="${esc(b.id)}" style="top:${(b.start - OPEN) / 60 * H + 2}px;height:${Math.max(40, b.dur / 60 * H - 4)}px;left:calc(44px + ${i} * ${colW} + 3px);width:calc(${colW} - 6px)${tint}" aria-label="${esc(b.name)}, ${hm(b.start)}, ${esc(svcs)}">
       <span style="font-weight:700;opacity:.85">${hm(b.start)}–${hm(b.start + b.dur)}${off ? " · вне графика" : ""}${icons ? `<span class="jicons">${icons}</span>` : ""}</span><b>${esc(b.name)}</b><span>${esc(svcs)}</span>${cn ? `<span class="jnote">${esc(cn.slice(0, 60))}</span>` : ""}</button>`;
   }).join("");
   // master breaks / time off (grey blocks); tap to remove
@@ -2739,7 +2739,7 @@ function vInbox() {
   const recent = RECENT.filter(b => b.status !== "pending").slice(0, 10);
   const fresh = NEWB.filter(b => b.status === "confirmed").sort((a, b) => (b.created || 0) - (a.created || 0));
   if (S.view === "inbox") { const mx = Math.max(inboxSeen, ...NEWB.map(b => b.created || 0)); if (mx > inboxSeen) { inboxSeen = mx; lsSet(lsk("nb-inbox-seen"), mx); } }
-  const ago = t => { const m = Math.round((Date.now() - t) / 60000); if (m < 1) return "только что"; if (m < 60) return m + " мин назад"; if (m < 1440) return Math.round(m / 60) + " ч назад"; const d = Math.round(m / 1440); return d + " " + plural(d, ["день", "дня", "дней"]) + " назад"; };
+  const ago = t => { if (!t || t < 1577836800000) return ""; const m = Math.round((Date.now() - t) / 60000); if (m < 1) return "только что"; if (m < 60) return m + " мин назад"; if (m < 1440) return Math.round(m / 60) + " ч назад"; const d = Math.round(m / 1440); return d + " " + plural(d, ["день", "дня", "дней"]) + " назад"; };
   return `<h1 class="h1" style="font-size:26px">Новые записи</h1>
   ${pending.length ? pending.map(b => `<div class="card stack" style="border:2px solid var(--accent)">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span class="pill p-new">НОВАЯ</span><span class="tiny muted">${ago(b.created || Date.now())}</span></div>
@@ -2784,7 +2784,7 @@ function durOptions(cur) {
 const TPLS = {
   bordo:  { name: "Бордо" },
   gold:   { name: "Чёрное золото", dark: true, v: { bg: "#111111", surface: "#1C1C1E", soft: "#2A2417", soft2: "#1F1D1A", line: "#2E2E30", line2: "#45423C", fg: "#F3EDE3", muted: "#B3A99A", faint: "#7A7268", accent: "#C9A45C", "accent-ink": "#111111", "accent-soft": "#2E2718", "accent-text": "#E7C98A" } },
-  nude:   { name: "Нюд", v: { bg: "#F7F1EA", surface: "#FFFDF9", soft: "#EBDDD0", soft2: "#F2E9DF", line: "#E6D9CC", line2: "#D4C4B5", fg: "#2B2420", muted: "#6E6056", faint: "#A89A8E", accent: "#A0705A", "accent-ink": "#FFFFFF", "accent-soft": "#EBDDD0", "accent-text": "#6A4534" }, d: "#D9A48C" },
+  nude:   { name: "Нюд", v: { bg: "#F7F1EA", surface: "#FFFDF9", soft: "#EBDDD0", soft2: "#F2E9DF", line: "#E6D9CC", line2: "#D4C4B5", fg: "#2B2420", muted: "#6E6056", faint: "#A89A8E", accent: "#8A604C", "accent-ink": "#FFFFFF", "accent-soft": "#EBDDD0", "accent-text": "#5E3B2C" }, d: "#D9A48C" },
   lav:    { name: "Лаванда", v: { bg: "#F7F4FC", surface: "#FFFFFF", soft: "#E6DEF5", soft2: "#EFEAF8", line: "#E4DDF0", line2: "#CFC4E3", fg: "#221B2E", muted: "#625973", faint: "#A49CB4", accent: "#6B4FA8", "accent-ink": "#FFFFFF", "accent-soft": "#E6DEF5", "accent-text": "#42307A" }, d: "#A98BE6" },
   emer:   { name: "Изумруд", v: { bg: "#F2F6F4", surface: "#FFFFFF", soft: "#D6E9E2", soft2: "#E6F0EC", line: "#DCE7E2", line2: "#C3D3CC", fg: "#17231F", muted: "#55645F", faint: "#95A39E", accent: "#1E6B57", "accent-ink": "#FFFFFF", "accent-soft": "#D6E9E2", "accent-text": "#124A3C" }, d: "#5DBB9C" },
   marble: { name: "Мрамор", v: { bg: "#FFFFFF", surface: "#F7F5F2", soft: "#EFEAE4", soft2: "#F5F2EE", line: "#E7E2DC", line2: "#D3CDC6", fg: "#1C1C1C", muted: "#615C57", faint: "#A39E98", accent: "#1C1C1C", "accent-ink": "#FFFFFF", "accent-soft": "#EFEAE4", "accent-text": "#3A3530" }, d: "#E8E2DA" }
