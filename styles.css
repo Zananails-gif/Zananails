@@ -492,3 +492,21 @@ input:not([type=checkbox]):not([type=radio]),select,textarea{border-color:var(--
 .sheet-foot{position:sticky;bottom:calc(-20px - env(safe-area-inset-bottom,0px));display:flex;gap:8px;padding:12px 0 calc(12px + env(safe-area-inset-bottom,0px));background:var(--bg);border-top:1px solid var(--line);margin-top:-4px}
 .sheet-foot .btn{margin:0;flex:1}
 .wa-btn{background:#1E8E3E;color:#fff}
+
+/* «Напомнить на завтра» */
+.rem-chip{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;padding:10px 14px;border-radius:14px;border:1px solid var(--line);background:var(--card);color:var(--fg);font:inherit;font-weight:700;text-align:left;cursor:pointer}
+.rem-chip svg{width:20px;height:20px;color:var(--accent-text,var(--accent));flex:none}
+.rem-card.done{opacity:.78}
+/* customer home: masters with nearest time, services with prices */
+.home-m{display:flex;align-items:center;gap:10px}
+.home-m-main{display:flex;align-items:center;gap:12px;flex:1;min-width:0;background:none;border:0;padding:0;color:inherit;font:inherit;cursor:pointer;text-align:left}
+.home-m-book{width:auto;flex:none;margin:0}
+.free-now{color:#2E7D4F;font-weight:700}
+@media (prefers-color-scheme: dark){.free-now{color:#7FD3A0}}
+.svc-cat{font-weight:800;text-transform:uppercase;letter-spacing:.04em}
+.svc-list{padding:0;overflow:hidden}
+.svc-row{display:flex;align-items:center;gap:10px;width:100%;min-height:52px;padding:12px 14px;background:none;border:0;border-top:1px solid var(--line);color:var(--fg);font:inherit;text-align:left;cursor:pointer}
+.svc-row:first-child{border-top:0}
+.svc-n{flex:1;min-width:0}
+.svc-p{white-space:nowrap}.svc-p b{color:var(--fg)}
+.svc-row.more{color:var(--accent-text,var(--accent));font-weight:700}

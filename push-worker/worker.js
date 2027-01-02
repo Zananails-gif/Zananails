@@ -266,6 +266,20 @@ async function evening(env) {
       await env.PUSH.delete(k.name);
     }
   } while (cursor);
+  // masters: «Напомнить на завтра» — one push if there are bookings tomorrow (uses the morning-summary switch)
+  const bySalon = {}; let c2;
+  do { const l = await env.PUSH.list({ prefix: "st:", cursor: c2 }); c2 = l.list_complete ? null : l.cursor;
+    for (const k of l.keys) { const salon = k.name.split(":")[1]; (bySalon[salon] = bySalon[salon] || []).push(k.name); } } while (c2);
+  for (const salon in bySalon) {
+    const busy = (await busyOn(salon, tomorrow)).filter(x => !x.brk && !x.off);
+    for (const key of bySalon[salon]) {
+      const s = await env.PUSH.get(key, "json"); if (!s || !s.prefs.am) continue;
+      const mine = wholeSalon(s) ? busy : busy.filter(x => x.artist === s.artist), n = mine.length;
+      if (!n) continue;
+      const w = n % 10 === 1 && n % 100 !== 11 ? "клиент" : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? "клиента" : "клиентов";
+      await sendAll([Object.assign({ key }, s)], { title: "Завтра " + n + " " + w, body: "Напомните им о записи — одно нажатие на каждого.", url: APP_URL + "?s=" + salon + "&go=remind#owner", tag: "rem-" + tomorrow }, env);
+    }
+  }
 }
 async function morning(env) {
   const today = dayKey(localNow()), bySalon = {};

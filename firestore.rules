@@ -46,7 +46,8 @@ service cloud.firestore {
     // Служебные данные записи (цвет, оплата) — только салон
     function bookingNoteOk() {
       let d = request.resource.data;
-      return d.keys().hasOnly(['date','artist','color','pay','att','updated'])
+      return d.keys().hasOnly(['date','artist','color','pay','att','rem','updated'])
+        && (!d.keys().hasAny(['rem']) || (d.rem is map && d.rem.keys().hasOnly(['at','via','by']) && d.rem.via in ['wa','tg','sms'] && d.rem.get('by', '') is string && d.rem.get('by', '').size() <= 40))
         && d.get('att', '') in ['', 'came', 'noshow']
         && d.date is string && d.date.size() == 10 && d.artist is string && d.artist.size() <= 40
         && d.get('color', '') is string && d.get('color', '').size() <= 12

@@ -211,7 +211,7 @@ if (!location.hash && !new URLSearchParams(location.search).get("m") && lsGet(ST
 }
 const S = {
   mode: location.hash === "#owner" ? "owner" : "client",
-  view: location.hash === "#owner" ? "journal" : "home",
+  view: location.hash === "#owner" ? (new URLSearchParams(location.search).get("go") === "remind" ? "remind" : "journal") : "home",
   cat: "Маникюр", sel: [], artist: "any", date: null, time: null,
   gMaster: "all", gCat: "all", photo: null, workDraft: null, wBusy: false, repPeriod: "week", repMaster: null,
   form: lsGet("nb-form", { name: "", phone: "", note: "" }), tried: false, saving: false,
@@ -790,6 +790,40 @@ async function privacyUpkeep() {
     upkeepDone = true;
   } catch (e) {}
   upkeepBusy = false;
+}
+/* ---- «Напомнить на завтра»: tomorrow's clients, one-tap messages from the master's own phone (free).
+   A sent reminder is marked in bookingNotes/{id}.rem = { at, via, by } so the other master sees it too. ---- */
+let REM = { date: "", list: [], loading: false };
+async function loadRemind() {
+  const d = addDays(todayKey(), 1); REM = { date: d, list: REM.date === d ? REM.list : [], loading: true };
+  try {
+    let l;
+    if (ROLE === "master" && !shareView()) l = MASTER_ALL.filter(b => b.date === d);
+    else l = (await getDocs(query(SC("bookings"), where("date", "==", d)))).docs.map(x => Object.assign({ id: x.id }, x.data()));
+    l = l.filter(b => b.status !== "cancelled" && !b.brk).sort((a, b) => a.start - b.start);
+    try { (await getDocs(query(SC("bookingNotes"), where("date", "==", d)))).docs.forEach(x => { BNOTES[x.id] = x.data(); }); } catch (e) {}
+    REM = { date: d, list: l, loading: false };
+  } catch (e) { REM = { date: d, list: [], loading: false, err: true }; }
+  renderSoon(true);
+}
+const remCount = () => { const d = addDays(todayKey(), 1); return BUSY.filter(x => !x.brk && x.date === d && (ROLE !== "master" || shareView() || x.artist === MY_ARTIST)).length; };
+const REM_VIA = { wa: "WhatsApp", tg: "Telegram", sms: "SMS" };
+function vRemind() {
+  const d = addDays(todayKey(), 1);
+  if (REM.date !== d && !REM.loading) { REM.loading = true; setTimeout(loadRemind, 0); }
+  const L = REM.date === d ? REM.list : [], sent = L.filter(b => (BNOTES[b.id] || {}).rem).length;
+  return `${header("", "Напомнить на завтра", "journal")}
+  <p class="small" style="margin:0">${esc(longDate(d))} · ${L.length} ${plural(L.length, ["клиент", "клиента", "клиентов"])}${L.length ? ` · напомнили <b>${sent} из ${L.length}</b>` : ""}</p>
+  ${REM.loading && !L.length ? loading() : REM.err ? `<div class="empty">Не удалось загрузить. Проверьте интернет.</div>` : !L.length ? `<div class="empty">На завтра записей нет.</div>` : L.map(b => {
+    const r = (BNOTES[b.id] || {}).rem, txt = fillTpl(REMIND_APPT, b), wa = waLink(b.phone, txt);
+    return `<div class="card stack rem-card${r ? " done" : ""}" style="gap:10px">
+      <div class="row" style="justify-content:space-between;gap:8px"><b style="min-width:0">${esc(b.name)}</b><span class="small muted" style="white-space:nowrap">${hm(b.start)}${SET.artists.length > 1 ? " · " + esc(artistName(b.artist)) : ""}</span></div>
+      <span class="tiny muted">${esc((b.serviceNames || []).join(", "))}</span>
+      ${r ? `<div class="ok-box">${ICON.check}<span>Напомнили в ${hm(new Date(r.at).getHours() * 60 + new Date(r.at).getMinutes())} · ${esc(REM_VIA[r.via] || "")}${r.by ? " · " + esc(r.by) : ""}</span></div>` : ""}
+      ${b.phone ? `<div class="msgbtns">${wa ? `<button class="btn sm ${r ? "ghost" : "wa-btn"}" data-act="rem-send" data-v="${esc(b.id)}|wa">${ICON.wa}WhatsApp</button>` : ""}<button class="btn sm ghost" data-act="rem-send" data-v="${esc(b.id)}|tg">${ICON.tg}Telegram</button><button class="btn sm ghost" data-act="rem-send" data-v="${esc(b.id)}|sms">${ICON.sms}SMS</button></div>`
+        : `<span class="small muted">Нет телефона — напомните сами.</span>`}
+    </div>`; }).join("")}
+  <p class="tiny muted">Нажмите — откроется готовое сообщение, останется только отправить. Сообщения уходят с вашего телефона, это бесплатно. Текст меняется в «Шаблоны сообщений».</p>`;
 }
 function watchJday() {
   watchExtras(); privacyUpkeep();
@@ -1642,6 +1676,21 @@ function catSub(cat) {
   const names = SET.services.filter(s => s.cat === cat).map(s => s.name);
   return names.slice(0, 3).join(", ") + (names.length > 3 ? " и ещё " + (names.length - 3) : "");
 }
+// nearest free start for a master in the next 2 weeks, for a usual visit length
+function nearestFree(aid) {
+  const durs = SET.services.map(x => +x.dur || 0).filter(x => x >= 30).sort((a, b) => a - b), dur = durs[Math.floor(durs.length / 2)] || 60;
+  for (let i = 0; i < 14; i++) { const d = addDays(todayKey(), i); if (isClosed(d)) continue;
+    let t; try { t = slotsFor(d, aid, dur, false, false)[0]; } catch (e) { return null; }
+    if (t != null) return { d, t, i }; }
+  return null;
+}
+const freeTxt = f => !f ? "Запись по телефону" : "Свободно " + (f.i === 0 ? "сегодня" : f.i === 1 ? "завтра" : shortDate(f.d).toLowerCase()) + " в " + hm(f.t);
+function homeServices() {
+  return CATS.filter(c => SET.services.some(x => x.cat === c.id)).map(c => { const l = SET.services.filter(x => x.cat === c.id), top = l.slice(0, 4);
+    return `<div class="stack" style="gap:6px"><span class="tiny muted svc-cat">${esc(c.id)}</span>
+      <div class="card svc-list">${top.map(x => `<button class="svc-row" data-act="home-svc" data-v="${esc(x.id)}"><span class="svc-n">${esc(x.name)}</span><span class="small muted svc-p">${esc(durTxt(x.dur))} · <b>${rub(priceFor(x))}</b></span></button>`).join("")}
+      ${l.length > top.length ? `<button class="svc-row more" data-act="cat" data-v="${esc(c.id)}">Все услуги — ${l.length} ›</button>` : ""}</div></div>`; }).join("");
+}
 function vHome() {
   const phoneDigits = (SET.phone || "").replace(/[^\d+]/g, "");
   const cov = coverImg();
@@ -1655,15 +1704,15 @@ function vHome() {
   </div>
   ${preArtist() ? `<button class="mrow card" data-act="master" data-v="${esc(preArtist())}">${avatar(preArtist(), artistName(preArtist()), 44)}<span class="stack" style="flex:1;gap:2px;text-align:left"><b>Запись к мастеру ${esc(artistName(preArtist()))}</b><span class="tiny muted">Услуги, работы, отзывы и свободное время</span></span><span class="mchev">${ICON.next}</span></button>` : ""}
   ${worksStrip()}
+  <section class="stack">
+    <h2 class="h2">Мастера</h2>
+    <div class="list">${SET.artists.map(a => { const f = nearestFree(a.id); return `<div class="mrow home-m"><button class="home-m-main" data-act="master" data-v="${esc(a.id)}">${avatar(a.id, a.name, 48)}<span class="stack" style="flex:1;min-width:0;gap:2px;text-align:left"><b>${esc(a.name)}</b>${revOf(a.id).length ? `<span class="tiny rev-y">${revLine(a.id)}</span>` : ""}<span class="tiny ${f && f.i < 2 ? "free-now" : "muted"}">${esc(freeTxt(f))}</span></span></button><button class="btn sm home-m-book" data-act="master" data-v="${esc(a.id)}">Записаться</button></div>`; }).join("")}</div>
+  </section>
+  <section class="stack">
+    <h2 class="h2">Услуги и цены</h2>
+    ${homeServices()}
+  </section>
   ${installBlock()}
-  <section class="stack">
-    <h2 class="h2">Выберите услугу</h2>
-    <div class="grid2">${CATS.filter(c => SET.services.some(s => s.cat === c.id)).map(c => `<button class="cat" data-act="cat" data-v="${esc(c.id)}"><b>${esc(c.id)}</b><span>${esc(catSub(c.id))}</span></button>`).join("")}</div>
-  </section>
-  <section class="stack">
-    <h2 class="h2">Наши мастера</h2>
-    <div class="list">${SET.artists.map(a => `<button class="mrow" data-act="master" data-v="${esc(a.id)}">${avatar(a.id, a.name, 48)}<span class="stack" style="flex:1;min-width:0;gap:2px;text-align:left"><b>${esc(a.name)}</b>${revOf(a.id).length ? `<span class="tiny rev-y">${revLine(a.id)}</span>` : ""}<span class="tiny muted">${worksOf(a.id) ? worksOf(a.id) + " " + plural(worksOf(a.id), ["работа", "работы", "работ"]) + " · услуги и запись" : "Услуги и запись"}</span></span><span class="mchev">${ICON.next}</span></button>`).join("")}</div>
-  </section>
   ${pdLinks()}
   <a class="linkbtn" href="#owner" style="align-self:center;text-decoration:none">Вход для владельца салона</a>`;
 }
@@ -2288,6 +2337,7 @@ function vJournal() {
   ${subBanner()}
   ${notifCard()}
   <div class="btns"><button class="btn" style="flex:2" data-act="mb-new">${ICON.plus}Записать клиента</button><button class="btn ghost" style="flex:1" data-act="brk-new">Перерыв</button></div>
+  ${remCount() ? `<button class="rem-chip" data-act="go" data-v="remind">${ICON.bell}<span style="flex:1;text-align:left">Напомнить на завтра · ${remCount()} ${plural(remCount(), ["клиент", "клиента", "клиентов"])}</span><span aria-hidden="true">›</span></button>` : ""}
   <div class="stats"><span class="stat"><b>${day.length}</b> ${plural(day.length, ["запись", "записи", "записей"])}</span><span class="stat">Выручка: <b>${rub(revenue)}</b></span>${k !== todayKey() ? `<button class="stat" data-act="jtoday" style="font-weight:700;color:var(--accent)">К сегодняшнему дню</button>` : ""}</div>
   ${isClosed(k) && !day.length ? `<div class="empty">Выходной день. Можно записать клиента вне графика — кнопка «Записать клиента».</div>` : `
   ${isClosed(k) ? `<div class="note" style="margin:0">${ICON.info}<span>Выходной день по графику — записи вне графика.</span></div>` : ""}
@@ -3431,6 +3481,7 @@ function render(keepScroll) {
         case "report": html = ROLE === "owner" ? vReport() : vReportMaster(true); break;
         case "reportMaster": html = ROLE === "owner" ? vReportMaster() : vJournal(); break;
         case "settings": html = ROLE === "master" ? vMasterAccount() : vSettings(); break;
+        case "remind": html = vRemind(); break;
         default: html = vJournal();
       }
       b = S.view === "resched" && S.rs ? barResched() : S.view === "manual" && S.mb ? barManual() : S.view === "design" && ROLE === "owner" ? barDesign() : (S.view === "settings" && ROLE === "owner" ? saveBar() : "") + ownerTabs();
@@ -3499,6 +3550,7 @@ document.addEventListener("click", async e => {
     case "date": S.date = v; S.time = null; render(true); break;
     case "master": S.mPage = v; S.mTab = "svc"; go("master"); window.scrollTo(0, 0); break;
     case "m-tab": S.mTab = v; render(true); break;
+    case "home-svc": Object.assign(S, { sel: [v], artist: preArtist() || "any", date: null, time: null, calM: null, tried: false, addSvc: false, flowFrom: null, moveFrom: null }); go("time"); window.scrollTo(0, 0); break;
     case "m-book": Object.assign(S, { sel: [v], artist: S.mPage, date: null, time: null, calM: null, tried: false, addSvc: false, flowFrom: "master", moveFrom: null }); go("time"); window.scrollTo(0, 0); break;
     case "cal-m": { const [y, m] = (S.calM || S.date.slice(0, 7)).split("-").map(Number); const d = new Date(y, m - 1 + Number(v), 1); S.calM = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); render(true); break; }
     case "add-svc": S.addSvc = true; S.cat = (svcById(S.sel[0]) || {}).cat || firstCatId(); go("services"); break;
@@ -3519,6 +3571,11 @@ document.addEventListener("click", async e => {
     case "att": { const [id, v2] = v.split("|"), b = findBooking(id); if (!b) break;
       try { await saveBn(b, { att: v2 }); S.attEdit = false; toast(v2 === "noshow" ? "Отмечено: не пришла" : "Отмечено: пришла"); } catch (er) { toast(errText(er)); } render(true); break; }
     case "att-edit": S.attEdit = true; render(true); break;
+    case "rem-send": { const [id, via] = v.split("|"), b = REM.list.find(x => x.id === id); if (!b) break;
+      const txt = fillTpl(REMIND_APPT, b), url = via === "wa" ? waLink(b.phone, txt) : via === "tg" ? tgLink("", txt) : smsLink(b.phone, txt);
+      if (url) { if (via === "sms") location.href = url; else window.open(url, "_blank", "noopener"); }
+      try { await saveBn(b, { rem: { at: Date.now(), via, by: String(noteWho() || "").slice(0, 40) } }); } catch (er) {}
+      render(true); break; }
     case "note-add": { const txt = ((document.getElementById("noteNew") || {}).value || "").trim(); if (!txt) { toast("Напишите заметку"); break; }
       try { const l = clientNotes(CLIENT_DOCS[v] || {}).filter(x => !x.old || x.text); await saveNotes(v, [{ t: Date.now(), who: noteWho(), text: txt, pin: false }].concat(l)); S.noteNew = null; toast("Заметка добавлена"); } catch (er) { toast(errText(er)); } render(true); break; }
     case "note-pin": case "note-del": { const [k, i] = v.split("|"), l = clientNotes(CLIENT_DOCS[k] || {}), x = l[+i]; if (!x) break;
