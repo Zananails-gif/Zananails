@@ -478,3 +478,17 @@ textarea{font:inherit;font-size:16px;border:1px solid var(--line2);border-radius
 @media (prefers-color-scheme: dark){:root{--field:#857378}}
 input:not([type=checkbox]):not([type=radio]),select,textarea{border-color:var(--field)}
 #bkPay{height:48px;border-radius:12px;border:1px solid var(--field);padding:0 12px;font:inherit;font-size:17px;font-weight:800;background:var(--surface);color:var(--fg);box-sizing:border-box}
+/* notes list, attendance, next visit, sticky footer in the booking sheet */
+.note-row{display:flex;flex-direction:column;gap:3px;padding:8px 0;border-bottom:1px solid var(--line)}
+.note-row:last-of-type{border-bottom:0}
+.note-row.pin{padding:10px 12px;border:1px solid #EBCB7A;border-radius:12px;background:#FFF6E0;color:#3D2A00}
+.note-row.pin .tiny{color:#6B4A00}
+@media (prefers-color-scheme: dark){.note-row.pin{background:#3A2E12;border-color:#6B5523;color:#F3E2B5}.note-row.pin .tiny{color:#F3D98C}}
+#noteNew{min-width:0;border-radius:12px;border:1px solid var(--field);padding:10px 12px;font:inherit;font-size:14px;background:var(--surface);color:var(--fg);resize:vertical}
+.att-btns .btn{margin:0;height:52px}
+.att-came{background:#2F7A4F;color:#fff}
+.att-no{background:var(--surface);color:var(--bad);border:2px solid var(--bad)}
+.bk-next{width:100%;border:1px solid var(--line);background:var(--surface);color:var(--fg);font:inherit;gap:10px;min-height:56px;text-align:left}
+.sheet-foot{position:sticky;bottom:calc(-20px - env(safe-area-inset-bottom,0px));display:flex;gap:8px;padding:12px 0 calc(12px + env(safe-area-inset-bottom,0px));background:var(--bg);border-top:1px solid var(--line);margin-top:-4px}
+.sheet-foot .btn{margin:0;flex:1}
+.wa-btn{background:#1E8E3E;color:#fff}

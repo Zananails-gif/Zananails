@@ -983,12 +983,12 @@ function vClient() {
       <a class="btn sm ghost msg-wa" href="${esc(waLink(c.phone, ""))}" target="_blank" rel="noopener">${ICON.wa}WhatsApp</a>
       <a class="btn sm ghost msg-sms" href="${esc(smsLink(c.phone, ""))}">${ICON.sms}SMS</a>${maxBtn("", "", c.phone)}</div>` : ""}
   </div>
-  <div class="card stack"><b>Заметка <span class="tiny muted" style="font-weight:600">(видят только мастера и владелец)</span></b>
-    <textarea id="clNote" rows="3" maxlength="1000" placeholder="Например: любимые оттенки, длина, аллергии">${esc(S.clNote != null ? S.clNote : c.note)}</textarea>
+  ${notesBlock(c.key, c.name, c.phone, true)}
+  <details class="card stack"><summary class="small" style="font-weight:700;cursor:pointer">Изменить имя и телефон</summary>
     ${(() => { const parts = c.name.trim().split(/\s+/), fn = parts.shift() || "", sn = parts.join(" ");
       return `<div class="grid2">${fld("clName", "Имя", S.clName != null ? S.clName : fn, 'maxlength="30" autocomplete="off"')}${fld("clSurname", "Фамилия", S.clSurname != null ? S.clSurname : sn, 'maxlength="30" autocomplete="off"')}</div>`; })()}
     ${fld("clPhone", "Телефон", S.clPhone != null ? S.clPhone : c.phone, 'type="tel" inputmode="tel" maxlength="25" autocomplete="off"')}
-    <button class="btn sm ghost" data-act="cl-save">Сохранить</button></div>
+    <button class="btn sm ghost" data-act="cl-save">Сохранить</button></details>
   <h2 class="h2">История записей</h2>
   ${histTabs(hist)}
   ${(hist = histFilter(hist)).length ? `<div class="card" style="padding:0">${hist.map((b, i) => { const fut = b.status !== "cancelled" && (b.date > todayKey() || (b.date === todayKey() && b.start + b.dur > nowMin()));
@@ -2263,11 +2263,12 @@ function vJournal() {
     const svcs = (b.serviceNames || []).join(", ");
     const w = workHours(b.artist, k), off = !w || b.start < w[0] || b.start + b.dur > w[1];
     const bn = BNOTES[b.id] || {}, col = BK_COLORS[bn.color], ph = (PH_BY_B[b.id] || []).length;
-    const cn = (CLIENT_DOCS[clientKey(b.name, b.phone).slice(0, 60)] || {}).note || "";
-    const tint = col ? `;background:${col}33;box-shadow:inset 4px 0 0 ${col};color:var(--fg)` : "";
+    const cn = clientNoteText(CLIENT_DOCS[clientKey(b.name, b.phone).slice(0, 60)] || {});
+    const noshow = bn.att === "noshow";
+    const tint = noshow ? ";background:var(--soft2);box-shadow:none;color:var(--muted);opacity:.85" : col ? `;background:${col}33;box-shadow:inset 4px 0 0 ${col};color:var(--fg)` : "";
     const icons = (cn ? `<i class="ji" aria-label="Есть заметка">${ICON.note}</i>` : "") + (ph ? `<i class="ji" aria-label="Есть фото">${ICON.cam}</i>` : "") + (bn.pay ? `<i class="ji paid">оплачено</i>` : "");
     return `<button class="appt ${cls}" data-act="open" data-v="${esc(b.id)}" style="top:${(b.start - OPEN) / 60 * H + 2}px;height:${Math.max(40, b.dur / 60 * H - 4)}px;left:calc(44px + ${i} * ${colW} + 3px);width:calc(${colW} - 6px)${tint}" aria-label="${esc(b.name)}, ${hm(b.start)}, ${esc(svcs)}">
-      <span style="font-weight:700;opacity:.85">${hm(b.start)}–${hm(b.start + b.dur)}${off ? " · вне графика" : ""}${icons ? `<span class="jicons">${icons}</span>` : ""}</span><b>${esc(b.name)}</b><span>${esc(svcs)}</span>${cn ? `<span class="jnote">${esc(cn.slice(0, 60))}</span>` : ""}</button>`;
+      <span style="font-weight:700;opacity:.85">${hm(b.start)}–${hm(b.start + b.dur)}${noshow ? " · НЕ ПРИШЛА" : bn.att === "came" ? " · пришла" : ""}${off ? " · вне графика" : ""}${icons ? `<span class="jicons">${icons}</span>` : ""}</span><b${noshow ? ' style="text-decoration:line-through"' : ""}>${esc(b.name)}</b><span>${esc(svcs)}</span>${cn ? `<span class="jnote">${esc(cn.slice(0, 60))}</span>` : ""}</button>`;
   }).join("");
   // master breaks / time off (grey blocks); tap to remove
   const brks = BUSY.filter(x => x.brk && x.date === k && ARTS.some(a => a.id === x.artist)).map(x => {
@@ -3130,8 +3131,8 @@ async function loadReport() {
   renderSoon(true);
   try {
     const q = await getDocs(query(SC("bookings"), where("date", ">=", from), where("date", "<=", to)));
-    const paid = {}; try { const pq = await getDocs(query(SC("bookingNotes"), where("date", ">=", from), where("date", "<=", to))); pq.docs.forEach(d => { if (d.data().pay) paid[d.id] = d.data(); }); } catch (e) {}
-    REPORT = { key, loading: false, list: q.docs.map(d => Object.assign({ id: d.id }, d.data())), paid };
+    const paid = {}, noshow = {}; try { const pq = await getDocs(query(SC("bookingNotes"), where("date", ">=", from), where("date", "<=", to))); pq.docs.forEach(d => { const x = d.data(); if (x.pay) paid[d.id] = x; if (x.att === "noshow") noshow[d.id] = 1; }); } catch (e) {}
+    REPORT = { key, loading: false, list: q.docs.map(d => Object.assign({ id: d.id }, d.data())), paid, noshow };
   } catch (e) { REPORT = { key, loading: false, list: [], err: true }; }
   renderSoon(true);
 }
@@ -3149,7 +3150,7 @@ function payCard(L, paid) {
 function vReport() {
   const [, , label] = periodRange(S.repPeriod);
   const L = (REPORT && REPORT.list) || [];
-  const done = L.filter(isDone), canc = L.filter(b => b.status === "cancelled");
+  const NS = (REPORT && REPORT.noshow) || {}, done = L.filter(b => isDone(b) && !NS[b.id]), canc = L.filter(b => b.status === "cancelled"), nsN = L.filter(b => NS[b.id]).length;
   const planned = L.filter(b => (b.status === "confirmed" || b.status === "pending") && !isDone(b));
   const total = sumTotal(done);
   const seg = [["day", "Сегодня"], ["week", "Неделя"], ["month", "Месяц"]].map(([id, l]) => `<button data-act="rep-period" data-v="${id}" aria-pressed="${S.repPeriod === id}">${l}</button>`).join("");
@@ -3175,6 +3176,7 @@ function vReport() {
     <div class="card"><span class="tiny muted">Выручка</span><b>${rub(total)}</b></div>
     <div class="card"><span class="tiny muted">Отмены</span><b style="color:var(--bad)">${canc.length}</b></div>
   </div>
+  ${nsN ? `<p class="small" style="color:var(--bad);font-weight:700;margin:0">Не пришли: ${nsN} — в выручку не входят.</p>` : ""}
   ${payCard(L, REPORT && REPORT.paid)}
   ${planned.length ? `<p class="small muted">Ещё запланировано: ${planned.length} ${plural(planned.length, ["запись", "записи", "записей"])} на ${rub(sumTotal(planned))}</p>` : ""}
   <h2 class="h2">По мастерам</h2>
@@ -3229,6 +3231,37 @@ function saveBar() {
 function findBooking(id) {
   return JDAY.find(b => b.id === id) || PENDING.find(b => b.id === id) || RECENT.find(b => b.id === id) || MASTER_ALL.find(b => b.id === id);
 }
+/* ---- notes about a client: a dated list with the master's name; «Важно» notes stay on top.
+   Stored in the client card (clients/{key}.notes); .note keeps the top note for older screens. ---- */
+const noteWho = () => ROLE === "master" ? artistName(MY_ARTIST) : (DUAL_ART ? artistName(DUAL_ART) : "Салон");
+function clientNotes(cd) {
+  const l = Array.isArray(cd && cd.notes) ? cd.notes.filter(x => x && x.text).slice() : [];
+  if (!l.length && cd && cd.note) l.push({ t: cd.updated || 0, who: "", text: cd.note, pin: false, old: true });
+  return l.sort((a, b) => (Number(!!b.pin) - Number(!!a.pin)) || ((b.t || 0) - (a.t || 0)));
+}
+const clientNoteText = cd => { const l = clientNotes(cd); return l.length ? l[0].text : ""; };
+const NOTE_CTX = {};
+async function saveNotes(key, list) {
+  const id = key.slice(0, 60), old = CLIENT_DOCS[id] || {}, ctx = NOTE_CTX[id] || {};
+  const l = list.map(x => ({ t: x.t || Date.now(), who: String(x.who || "").slice(0, 40), text: String(x.text).slice(0, 500), pin: !!x.pin })).slice(0, 50);
+  const top = l.slice().sort((a, b) => (Number(b.pin) - Number(a.pin)) || (b.t - a.t))[0];
+  await saveClientCard(key, { name: old.name || ctx.name || "", phone: old.phone || ctx.phone || "", notes: l, note: top ? top.text.slice(0, 1000) : "" });
+  CLIENT_DOCS[id] = Object.assign({}, old, { notes: l, note: top ? top.text : "" });
+}
+function notesBlock(key, name, phone, edit) {
+  const id = key.slice(0, 60); NOTE_CTX[id] = { name, phone };
+  const l = clientNotes(CLIENT_DOCS[id] || {}), me = noteWho(), mine = x => ROLE === "owner" || !x.who || x.who === me;
+  const row = (x, i) => `<div class="note-row${x.pin ? " pin" : ""}">
+      <div class="row" style="justify-content:space-between;gap:6px"><span class="tiny" style="font-weight:800">${x.pin ? "ВАЖНО · " : ""}${esc(x.who || "Заметка")}${x.t ? " · " + esc(dtShort(x.t).split(" ").slice(0, 2).join(" ")) : ""}</span>
+      ${edit && mine(x) ? `<span class="row" style="gap:14px"><button type="button" class="linkbtn tiny" data-act="note-pin" data-v="${esc(id)}|${i}" aria-pressed="${!!x.pin}">${x.pin ? "Открепить" : "Важно"}</button><button type="button" class="linkbtn tiny" data-act="note-del" data-v="${esc(id)}|${i}" aria-label="Удалить заметку">Удалить</button></span>` : ""}</div>
+      <span class="small" style="white-space:pre-line">${esc(x.text)}</span></div>`;
+  return `<div class="card stack bk-x">
+    <div class="row" style="justify-content:space-between"><b>Заметки о клиенте</b><span class="tiny muted" style="display:flex;gap:4px;align-items:center">${ICON.lock}клиент не видит</span></div>
+    ${l.length ? l.map(row).join("") : `<span class="small muted">Пока нет заметок.</span>`}
+    ${edit ? `<div class="row" style="gap:8px;align-items:flex-end"><textarea id="noteNew" rows="2" maxlength="500" aria-label="Новая заметка" placeholder="Добавить заметку…" data-key="${esc(id)}" style="flex:1">${esc(S.noteNew && S.noteNew.key === id ? S.noteNew.text : "")}</textarea><button class="btn sm" data-act="note-add" data-v="${esc(id)}" style="margin:0">Добавить</button></div>
+    <span class="tiny muted">Видны всем мастерам во всех записях этого клиента. «Важно» — закрепить сверху.</span>` : ""}
+  </div>`;
+}
 function bkExtras(b, edit) {
   loadExtras(b.id);
   const key = clientKey(b.name, b.phone).slice(0, 60), cd = CLIENT_DOCS[key] || {}, bn = BNOTES[b.id] || {}, ph = PH_BY_B[b.id] || [];
@@ -3238,11 +3271,14 @@ function bkExtras(b, edit) {
   const past = b.date < todayKey() || (b.date === todayKey() && b.start <= nowMin());
   const remind = fillTpl(REMIND_APPT, b), review = fillTpl(REVIEW_ASK, b);
   const hist = histNotes(b);
-  return `<div class="card stack bk-x">
-      <div class="row" style="justify-content:space-between"><b>Заметка салона</b><span class="tiny muted" style="display:flex;gap:4px;align-items:center">${ICON.lock}клиент не видит</span></div>
-      <textarea id="bkNote" rows="3" maxlength="1000" aria-label="Заметка салона о клиенте" placeholder="Например: тонкие ногти, любит нюд, аллергия на…" ${dis} data-bk="${esc(b.id)}">${esc(noteTxt)}</textarea>
-      <div class="row" style="justify-content:space-between;gap:8px"><span class="tiny muted">Видна во всех записях этого клиента</span>${edit && S.bkNote && S.bkNote.id === b.id && S.bkNote.text !== (cd.note || "") ? `<button class="btn sm" data-act="bk-note-save" data-v="${esc(b.id)}" style="margin:0">Сохранить</button>` : ""}</div>
-    </div>
+  const started = b.date < todayKey() || (b.date === todayKey() && b.start <= nowMin() + 30);
+  const cl = clientList().find(x => x.key === clientKey(b.name, b.phone));
+  const gap = cl && cl.cycle ? cl.cycle : REBOOK_DEF(), nextD = addDays(b.date < todayKey() ? todayKey() : b.date, gap);
+  const att = b.status !== "cancelled" && started ? (bn.att && !S.attEdit
+      ? `<div class="${bn.att === "noshow" ? "warn-box" : "ok-box"}" style="justify-content:space-between"><span class="row" style="gap:8px">${bn.att === "noshow" ? "<b>Не пришла</b>" : ICON.check + "<b>Пришла</b>"}</span>${edit ? `<button class="linkbtn tiny" data-act="att-edit">Изменить</button>` : ""}</div>`
+      : edit ? `<div class="btns att-btns"><button class="btn att-came" data-act="att" data-v="${esc(b.id)}|came">Пришла</button><button class="btn att-no" data-act="att" data-v="${esc(b.id)}|noshow">Не пришла</button></div>` : "") : "";
+  return `${att}
+    ${notesBlock(key, b.name, b.phone, edit)}
     <div class="card stack bk-x"><b>Цвет в журнале</b>
       <div class="bk-colors" role="group" aria-label="Цвет записи">${Object.keys(BK_COLORS).map(c => `<button type="button" class="bk-col${bn.color === c ? " on" : ""}" style="background:${BK_COLORS[c]}" data-act="bk-color" data-v="${esc(b.id)}|${c}" aria-label="${BK_COLOR_NAMES[c]}" aria-pressed="${bn.color === c}" ${dis}></button>`).join("")}</div>
       ${bn.color && edit ? `<button class="linkbtn tiny" data-act="bk-color" data-v="${esc(b.id)}|" style="align-self:flex-start">Убрать цвет</button>` : `<span class="tiny muted">Например: зелёный — постоянный клиент, красный — часто опаздывает.</span>`}
@@ -3263,6 +3299,7 @@ function bkExtras(b, edit) {
     </div>
     ${b.phone && b.status !== "cancelled" ? (past ? msgButtons("Попросить отзыв", waLink(b.phone, review), tgLink("", review), smsLink(b.phone, review), maxBtn("", review, b.phone))
       : msgButtons("Напомнить клиенту о записи", waLink(b.phone, remind), tgLink("", remind), smsLink(b.phone, remind), maxBtn("", remind, b.phone))) : ""}
+    ${edit && b.status !== "cancelled" && (b.services || []).some(svcById) ? `<button class="card row bk-next" data-act="next-visit" data-v="${esc(b.id)}|${nextD}"><span class="stack" style="gap:2px;text-align:left;flex:1"><b class="small">Записать на следующий раз</b><span class="tiny muted">обычно через ${gap} ${plural(gap, ["день", "дня", "дней"])} → ${esc(shortDate(nextD))}</span></span><span aria-hidden="true" style="font-size:20px;color:var(--accent)">›</span></button>` : ""}
     ${hist ? `<details class="card bk-x"><summary class="small" style="font-weight:700;cursor:pointer">История записи</summary><div style="margin-top:8px">${hist}</div></details>` : ""}`;
 }
 function sheet() {
@@ -3276,7 +3313,6 @@ function sheet() {
       ${b.phone ? `<div class="small muted" style="user-select:all">${esc(b.phone)}</div>` : ""}</div>
       ${b.status === "pending" ? '<span class="pill p-wait">Новая</span>' : b.status === "cancelled" ? '<span class="pill p-off">Отменена</span>' : '<span class="pill p-ok">Подтверждена</span>'}
     </div>
-    ${b.phone ? `<a class="call" href="tel:${esc(b.phone.replace(/[^\d+]/g, ""))}">${ICON.phone}Позвонить клиенту</a>` : ""}
     <div class="card sum">
       <div class="sumrow"><span class="muted">Услуги</span><span>${esc((b.serviceNames || []).join(", "))}</span></div>
       <div class="sumrow"><span class="muted">Мастер</span><span>${esc(artistName(b.artist))}</span></div>
@@ -3298,6 +3334,7 @@ function sheet() {
       ? `<div class="btns"><button class="btn sm solid-danger" data-act="cancel" data-v="${esc(b.id)}">Да, отменить</button><button class="btn sm ghost" data-act="disarm">Не отменять</button></div>`
       : `<button class="btn danger" data-act="arm" data-v="${esc(b.id)}">Отменить запись</button>`) : ""}
     <button class="btn ghost" data-act="close">Закрыть</button>
+    ${b.phone ? `<div class="sheet-foot"><a class="btn ghost" href="tel:${esc(b.phone.replace(/[^\d+]/g, ""))}">${ICON.phone}Позвонить</a>${waLink(b.phone, "Здравствуйте, " + (String(b.name || "").trim().split(/\s+/)[0] || "") + "!") ? `<a class="btn wa-btn" href="${esc(waLink(b.phone, "Здравствуйте, " + (String(b.name || "").trim().split(/\s+/)[0] || "") + "!"))}" target="_blank" rel="noopener">${ICON.wa}WhatsApp</a>` : ""}</div>` : ""}
   </div></div>`;
 }
 
@@ -3478,7 +3515,20 @@ document.addEventListener("click", async e => {
       try { await logged(() => updateDoc(SD("bookings", v), withLog({ status: "confirmed", updated: Date.now() }, "confirm"))); pushEvent(v, "confirm", "staff"); S.sheet = v; toast("Запись подтверждена. Сообщите клиенту."); }
       catch (err) { toast(errText(err)); }
       render(true); break;
-    case "open": S.sheet = v; S.armed = null; S.bkNote = null; S.payEdit = false; S.payM = null; S.phView = null; render(true); break;
+    case "open": S.sheet = v; S.armed = null; S.bkNote = null; S.payEdit = false; S.payM = null; S.phView = null; S.attEdit = false; S.noteNew = null; render(true); break;
+    case "att": { const [id, v2] = v.split("|"), b = findBooking(id); if (!b) break;
+      try { await saveBn(b, { att: v2 }); S.attEdit = false; toast(v2 === "noshow" ? "Отмечено: не пришла" : "Отмечено: пришла"); } catch (er) { toast(errText(er)); } render(true); break; }
+    case "att-edit": S.attEdit = true; render(true); break;
+    case "note-add": { const txt = ((document.getElementById("noteNew") || {}).value || "").trim(); if (!txt) { toast("Напишите заметку"); break; }
+      try { const l = clientNotes(CLIENT_DOCS[v] || {}).filter(x => !x.old || x.text); await saveNotes(v, [{ t: Date.now(), who: noteWho(), text: txt, pin: false }].concat(l)); S.noteNew = null; toast("Заметка добавлена"); } catch (er) { toast(errText(er)); } render(true); break; }
+    case "note-pin": case "note-del": { const [k, i] = v.split("|"), l = clientNotes(CLIENT_DOCS[k] || {}), x = l[+i]; if (!x) break;
+      if (el.dataset.act === "note-del" && S.armed !== "note:" + k + i) { S.armed = "note:" + k + i; toast("Нажмите «Удалить» ещё раз"); break; }
+      if (el.dataset.act === "note-pin") x.pin = !x.pin; else l.splice(+i, 1);
+      try { await saveNotes(k, l); S.armed = null; } catch (er) { toast(errText(er)); } render(true); break; }
+    case "next-visit": { const [id, d] = v.split("|"), b = findBooking(id); if (!b) break;
+      const c = clientList().find(x => x.key === clientKey(b.name, b.phone)); loadClientBookings();
+      S.mb = { artist: ROLE === "master" ? MY_ARTIST : b.artist, sel: (b.services || []).filter(svcById), date: d, time: null, name: b.name, surname: "", phone: b.phone || "", note: "", clientKey: c ? c.key : null };
+      S.sheet = null; S.tried = false; go("manual"); window.scrollTo(0, 0); break; }
     case "bk-note-save": { const b = findBooking(v); if (!b || !S.bkNote) break;
       try { const key = clientKey(b.name, b.phone), old = CLIENT_DOCS[key.slice(0, 60)] || {};
         await saveClientCard(key, { name: old.name || b.name, phone: old.phone || b.phone || "", note: S.bkNote.text.trim().slice(0, 1000) });
@@ -3807,6 +3857,7 @@ document.addEventListener("input", e => {
   else if (t.id === "revEditText" && S.revEdit) S.revEdit.text = t.value;
   else if (t.id === "lEmail") S.login.email = t.value;
   else if (t.id === "bkNote") { S.bkNote = { id: t.dataset.bk, text: t.value }; refreshSheetBtn(); }
+  else if (t.id === "noteNew") S.noteNew = { key: t.dataset.key, text: t.value };
   else if (t.id === "cuName") S.cust.name = t.value;
   else if (t.id === "cuPhone") S.cust.phone = t.value;
   else if (t.id === "cuEmail") S.cust.email = t.value;
