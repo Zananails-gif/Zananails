@@ -190,7 +190,7 @@ const canEditBooking = b => ROLE === "owner" || (ROLE === "master" && !!b && (b.
 let adminAllFlag = false, ADMINS = [];
 const isRealOwner = () => !!USER && ((!!OWNER_UID && USER.uid === OWNER_UID) || hiddenAdmin);
 const isAdmin = () => isRealOwner() || (!!USER && adminAllFlag);
-let JDAY = [], PENDING = [], RECENT = [];
+let JDAY = [], PENDING = [], RECENT = [], BUSY_RAW = [];
 let ROLE = null, MY_ARTIST = null, needVerify = false, noStaff = false, roleChecking = false;
 let DUAL_ART = "", DUAL_REAL = false;   // set when the signed-in person is both an administrator and a master
 let STAFF = {}, MASTER_ALL = [];
@@ -231,6 +231,14 @@ const avatar = (id, name, px) => { const st = px ? `width:${px}px;height:${px}px
   return AVATARS[id] ? `<div class="thumb avatar av-img" style="${st}"><img src="${esc(AVATARS[id])}" alt=""></div>` : `<div class="thumb avatar" style="${st}">${esc((name || "?").charAt(0))}</div>`; };
 const isClosed = k => !SET || SET.closedDays.includes(dateOf(k).getDay());
 
+/* ---- privacy: the public list of busy times must never reveal a booking's number (it is the client's key).
+   A busy cell's id is a fingerprint of the booking number: sha256("b:" + id). Its field k = sha256(P), where
+   P = sha256("p:" + id) is the client's key to free the time when she cancels. Old cells (id = booking id) are moved by the owner's app. */
+async function sha256hex(t) { const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)); return Array.from(new Uint8Array(b), x => x.toString(16).padStart(2, "0")).join(""); }
+const busyKey = id => sha256hex("b:" + id);
+const cancelProof = id => sha256hex("p:" + id);
+async function busyCell(id) { const H = await busyKey(id), P = await cancelProof(id); return { H, k: await sha256hex(P) }; }
+const bz = b => (b && b.bz) || (b && b.id);   // id of a booking's busy cell (old bookings: the booking's own id)
 function artistFree(aid, date, start, dur, ignoreId) {
   return !BUSY.some(b => b.id !== ignoreId && b.artist === aid && b.date === date && start < b.start + b.dur && b.start < start + dur);
 }
@@ -475,7 +483,9 @@ onSnapshot(settingsRef, { includeMetadataChanges: true }, snap => {
 }, () => { setLoaded = true; setError = true; renderSoon(true); });
 
 onSnapshot(query(SC("busy"), where("date", ">=", addDays(todayKey(), -1))), snap => {
-  BUSY = snap.docs.map(d => Object.assign({ id: d.id }, d.data()));
+  BUSY_RAW = snap.docs.map(d => Object.assign({ id: d.id }, d.data()));
+  BUSY = BUSY_RAW.filter(x => !x.off);
+  privacyUpkeep();
   renderSoon(true);
 }, () => {});
 
@@ -736,8 +746,53 @@ async function addBkPhoto(b, file) {
   } catch (err) { toast(err && err.message === "bad image" ? "Не удалось открыть фото. Попробуйте другое." : errText(err)); }
   S.phBusy = null; render(true);
 }
+let upkeepDone = false, upkeepBusy = false;
+async function privacyUpkeep() {
+  if (upkeepDone || upkeepBusy || S.mode !== "owner" || !USER || (ROLE !== "owner" && ROLE !== "master")) return;
+  upkeepBusy = true;
+  try {
+    const own = ROLE === "owner", tk = addDays(todayKey(), -1);
+    if (own) {
+      // 1. old busy cells whose id is the booking number → fingerprinted cells; old past cells and released ones are removed
+      const all = await getDocs(SC("busy"));
+      for (const d of all.docs) {
+        const x = d.data();
+        if (x.brk) { if (x.date < addDays(todayKey(), -60)) await deleteDoc(d.ref).catch(() => {}); continue; }
+        if (x.off || x.date < tk) { await deleteDoc(d.ref).catch(() => {}); continue; }
+        if (x.k) continue;
+        const bs = await getDoc(SD("bookings", d.id)).catch(() => null);
+        if (!bs || !bs.exists()) continue;
+        const cell = await busyCell(d.id), bt = writeBatch(db);
+        bt.set(SD("busy", cell.H), Object.assign({}, x, { k: cell.k })); bt.delete(d.ref); bt.update(SD("bookings", d.id), { bz: cell.H });
+        await bt.commit().catch(() => {});
+      }
+      // 2. old public reviews stored under the booking number → random id, short name only
+      const rv = await getDocs(SC("reviews"));
+      for (const d of rv.docs) {
+        const bs = await getDoc(SD("bookings", d.id)).catch(() => null);
+        if (!bs || !bs.exists()) continue;
+        const x = d.data(), nid = doc(SC("reviews")).id, bt = writeBatch(db);
+        bt.set(SD("reviews", nid), { artist: x.artist, name: shortName(x.name || ""), rating: x.rating, text: x.text || "", created: x.created || Date.now(), edited: !!x.edited });
+        bt.delete(d.ref); bt.update(SD("bookings", d.id), { revPub: nid, review: { rating: x.rating, text: x.text || "", at: x.created || Date.now() } });
+        await bt.commit().catch(() => {});
+      }
+    }
+    // 3. new reviews written by clients into their bookings → publish (owner: all, master: her own)
+    const q = own ? query(SC("bookings"), where("review.at", ">", 0)) : query(SC("bookings"), where("artist", "==", MY_ARTIST), where("review.at", ">", 0));
+    const rq = await getDocs(q).catch(() => ({ docs: [] }));
+    for (const d of rq.docs) {
+      const b = d.data(); if (b.revPub || !b.review) continue;
+      const nid = doc(SC("reviews")).id, bt = writeBatch(db);
+      bt.set(SD("reviews", nid), { artist: b.artist, name: shortName(b.name || ""), rating: b.review.rating, text: b.review.text || "", created: b.review.at || Date.now(), edited: false });
+      bt.update(d.ref, { revPub: nid });
+      await bt.commit().catch(() => {});
+    }
+    upkeepDone = true;
+  } catch (e) {}
+  upkeepBusy = false;
+}
 function watchJday() {
-  watchExtras();
+  watchExtras(); privacyUpkeep();
   if (ROLE === "master" && !shareView()) { if (unsubJday) { unsubJday(); unsubJday = null; } jdayShared = false; deriveMaster(); return; }
   if (unsubJday) { unsubJday(); unsubJday = null; }
   if (ROLE !== "owner" && ROLE !== "master") return;
@@ -1155,15 +1210,16 @@ async function saveBookImport() {
   for (let i = 0; i < plan.length; i += 200) {
     S.imp.busy = `Переносим… ${Math.min(i + 200, plan.length)} из ${plan.length}`; render(true);
     const batch = writeBatch(db), now = Date.now();
-    plan.slice(i, i + 200).forEach(r => {
+    for (const r of plan.slice(i, i + 200)) {
       const id = doc(SC("bookings")).id;
-      if (r.brk) { nr++; batch.set(SD("busy", id), { date: r.date, start: r.start, dur: r.dur, artist: r.artist, brk: true, label: r.label }); return; }
+      if (r.brk) { nr++; batch.set(SD("busy", id), { date: r.date, start: r.start, dur: r.dur, artist: r.artist, brk: true, label: r.label }); continue; }
+      const cell = await busyCell(id);
       const sv = matchSvcs(r.svcText), chair = sv.ids.some(x => (svcById(x) || {}).cat === PEDI_CAT) || /педикюр/i.test(r.svcText);
       batch.set(SD("bookings", id), { date: r.date, start: r.start, dur: r.dur, artist: r.artist, anyArtist: false, services: sv.ids, serviceNames: sv.names,
-        total: Math.round(r.total || 0), name: r.name, phone: r.phone, note: r.note, status: "confirmed", created: now, updated: now, ...(chair ? { chair: true } : {}) });
-      batch.set(SD("busy", id), { date: r.date, start: r.start, dur: r.dur, artist: r.artist, ...(chair ? { chair: true } : {}) });
+        total: Math.round(r.total || 0), name: r.name, phone: r.phone, note: r.note, status: "confirmed", created: now, updated: now, ...(chair ? { chair: true } : {}), bz: cell.H });
+      batch.set(SD("busy", cell.H), { date: r.date, start: r.start, dur: r.dur, artist: r.artist, ...(chair ? { chair: true } : {}), k: cell.k });
       nb++;
-    });
+    }
     await batch.commit();
   }
   S.imp = { done: { book: nb, brk: nr, skip } }; CL_BOOK = null;
@@ -1870,8 +1926,8 @@ function bookingCard(b) {
         <b style="font-size:16px">${esc(svcs)}</b><span class="small muted">${esc(SET.name)} · ${esc(artistName(b.artist))}${b.total ? " · " + rub(b.total) : ""}</span></div>
       ${statusPill(b)}</div>
     ${canCancel ? salonMsgButtons(b) : ""}
-    ${isDone(b) ? (REVIEWS.some(r => r.id === b.id)
-      ? `<div class="small muted">Ваш отзыв: ${starsHtml((REVIEWS.find(r => r.id === b.id) || {}).rating || 0)}</div>`
+    ${isDone(b) ? (b.review || REVIEWS.some(r => r.id === b.id)
+      ? `<div class="small muted">Ваш отзыв: ${starsHtml((b.review || REVIEWS.find(r => r.id === b.id) || {}).rating || 0)}</div>`
       : `<button class="btn sm ghost" data-act="rev-new" data-v="${esc(b.id)}">★ Оставить отзыв</button>`) : ""}
     ${canCancel ? `<button class="btn sm ghost" data-act="c-move" data-v="${esc(b.id)}">Перенести на другое время</button>` : ""}
     ${!canCancel && (b.services || []).some(svcById) ? `<button class="btn sm soft" data-act="c-again" data-v="${esc(b.id)}">Повторить запись</button>` : ""}
@@ -2004,7 +2060,8 @@ async function sendReview() {
   if (!b || !R.rating) { render(true); return; }
   S.saving = true; render(true);
   try {
-    await setDoc(SD("reviews", b.id), { artist: b.artist, name: b.name, rating: R.rating, text: (R.text || "").trim().slice(0, 500), created: Date.now(), edited: false });
+    const review = { rating: R.rating, text: (R.text || "").trim().slice(0, 500), at: Date.now() };
+    await updateDoc(SD("bookings", b.id), { review }); b.review = review;
     toast("Спасибо за отзыв!"); S.saving = false; S.tried = false; S.revDraft = null; go("bookings"); return;
   } catch (err) { toast(errText(err)); }
   S.saving = false; render(true);
@@ -2262,7 +2319,7 @@ function mbCheck(M) {
   }
   return res;
 }
-const busyWho = id => { const l = [].concat(JDAY || [], MASTER_ALL || [], typeof CL_BOOK !== "undefined" && Array.isArray(CL_BOOK) ? CL_BOOK : []); const b = l.find(x => x.id === id); return b && b.name ? b.name : ""; };
+const busyWho = id => { const l = [].concat(JDAY || [], MASTER_ALL || [], typeof CL_BOOK !== "undefined" && Array.isArray(CL_BOOK) ? CL_BOOK : []); const b = l.find(x => bz(x) === id) || l.find(x => x.id === id); return b && b.name ? b.name : ""; };
 function vManual() {
   const M = S.mb, own = ROLE === "master";
   const sel = M.sel.filter(svcById), svcDur = mbSvcDur(M), dur = mbDur(M), total = sumFor(sel, M.artist);
@@ -2343,10 +2400,11 @@ async function saveManual() {
     note: M.note.trim().slice(0, 250), status: "confirmed", created: now, updated: now, ...(chair ? { chair: true } : {}) };
   S.saving = true; render(true);
   try {
+    const cell = await busyCell(id); data.bz = cell.H;
     await logged(async () => {
       const batch = writeBatch(db);
       batch.set(SD("bookings", id), LOG_ON ? Object.assign({}, data, { log: [logLine("new", "записал(а) в кабинете")] }) : data);
-      batch.set(SD("busy", id), { date: data.date, start: data.start, dur, artist, ...(chair ? { chair: true } : {}) });
+      batch.set(SD("busy", cell.H), { date: data.date, start: data.start, dur, artist, ...(chair ? { chair: true } : {}), k: cell.k });
       await batch.commit();
     });
     toast("Клиент записан: " + data.name + ", " + hm(data.start));
@@ -2630,7 +2688,7 @@ function vResched() {
   if (!b) return vJournal();
   const sel = R.sel.filter(svcById), chair = sel.some(id => svcById(id).cat === PEDI_CAT);
   const dur = R.dur || b.dur, total = sumFor(sel, b.artist);
-  const slots = slotsFor(R.date, b.artist, dur, chair, true, b.id);
+  const slots = slotsFor(R.date, b.artist, dur, chair, true, bz(b));
   const cats = CATS.filter(c => SET.services.some(x => x.cat === c.id));
   return `${header("", "Изменить запись", "journal")}
   <div class="card stack" style="gap:4px"><b>${esc(b.name)}</b><span class="small muted">Сейчас: ${esc(shortDate(b.date))} в ${hm(b.start)}–${hm(b.start + b.dur)} · ${esc((b.serviceNames || []).join(", "))} · ${rub(b.total)} · мастер ${esc(artistName(b.artist))}</span></div>
@@ -2657,7 +2715,7 @@ async function saveResched() {
   const R = S.rs, b = findBooking(R.id); if (!b || R.time == null) return;
   const sel = R.sel.filter(svcById); if (!sel.length) return;
   const chair = sel.some(id => svcById(id).cat === PEDI_CAT);
-  if (!artistFree(b.artist, R.date, R.time, R.dur, b.id) || (chair && !chairFree(R.date, R.time, R.dur, b.id))) { toast("Это время уже занято. Выберите другое."); R.time = null; render(true); return; }
+  if (!artistFree(b.artist, R.date, R.time, R.dur, bz(b)) || (chair && !chairFree(R.date, R.time, R.dur, bz(b)))) { toast("Это время уже занято. Выберите другое."); R.time = null; render(true); return; }
   S.saving = true; render(true);
   try {
     const svcChanged = sel.join() !== R.oldSel;
@@ -2667,7 +2725,7 @@ async function saveResched() {
       const batch = writeBatch(db);
       batch.update(SD("bookings", b.id), withLog(Object.assign({ date: R.date, start: R.time, dur: R.dur, updated: Date.now() },
         svcChanged ? { services: sel, serviceNames: sel.map(x => svcById(x).name), total: Math.round(sumFor(sel, b.artist)), chair } : {}), moved ? "move" : "edit", det));
-      batch.update(SD("busy", b.id), Object.assign({ date: R.date, start: R.time, dur: R.dur }, svcChanged ? { chair } : {}));
+      batch.update(SD("busy", bz(b)), Object.assign({ date: R.date, start: R.time, dur: R.dur }, svcChanged ? { chair } : {}));
       await batch.commit();
     });
     pushEvent(b.id, "move", "staff");
@@ -3211,7 +3269,7 @@ function sheet() {
   const b = findBooking(S.sheet);
   if (!b) return "";
   const edit = canEditBooking(b);
-  const others = (ROLE === "owner" || (edit && shareEdit())) ? SET.artists.filter(a => a.id !== b.artist && artistFree(a.id, b.date, b.start, b.dur, b.id)) : [];
+  const others = (ROLE === "owner" || (edit && shareEdit())) ? SET.artists.filter(a => a.id !== b.artist && artistFree(a.id, b.date, b.start, b.dur, bz(b))) : [];
   return `<div class="scrim"><div class="sheet wrap" role="dialog" aria-modal="true" aria-label="Детали записи">
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">
       <div><span class="when">${esc(shortDate(b.date))} · ${hm(b.start)}–${hm(b.start + b.dur)}</span><h2 class="h1" style="font-size:22px;margin-top:4px">${esc(b.name)}</h2>
@@ -3979,10 +4037,11 @@ async function book() {
     ...(custOk() && CUST ? { cuid: USER.uid } : {})
   };
   S.saving = true; render(true);
+  const cell = await busyCell(id); data.bz = cell.H;
   const save = async (claims = true) => {
     const batch = writeBatch(db);
     batch.set(SD("bookings", id), data);
-    batch.set(SD("busy", id), { date: data.date, start: data.start, dur: data.dur, artist: data.artist, ...(chair ? { chair: true } : {}) });
+    batch.set(SD("busy", cell.H), { date: data.date, start: data.start, dur: data.dur, artist: data.artist, ...(chair ? { chair: true } : {}), k: cell.k });
     // double-booking guard: the database refuses these "claims" if another client has just taken the same half-hours
     if (claims) for (let t = Math.floor(data.start / 30) * 30, n = 0; t < data.start + data.dur && n < 8; t += 30, n++)
       batch.set(SD("claims", data.artist + "~" + data.date + "~" + t), { b: id, artist: data.artist, date: data.date, t });
@@ -4003,7 +4062,7 @@ async function book() {
       if (!denied(err)) throw err;
       // refused: was the time really taken a moment ago? ask the server for this day's schedule
       const q = await getDocs(query(SC("busy"), where("date", "==", data.date)));
-      const taken = q.docs.some(d => { const x = d.data(); return d.id !== id && x.start < data.start + data.dur && data.start < x.start + x.dur && (x.artist === data.artist); });
+      const taken = q.docs.some(d => { const x = d.data(); return d.id !== cell.H && !x.off && x.start < data.start + data.dur && data.start < x.start + x.dur && (x.artist === data.artist); });
       if (taken) throw Object.assign(new Error("taken"), { taken: true });
       data.status = SET.autoConfirm === false ? "pending" : "confirmed";
       // time is free — save without the guard (e.g. database rules not updated yet); last resort: older rules without the consent field
@@ -4025,19 +4084,27 @@ async function book() {
   if (!moved) pushEvent(id, "new", "client");
   if (pushSupported() && Notification.permission === "granted") clientRemind(id, false);
   if (moved) {   // «Перенести»: the new time is saved — now free the old one
-    try { await logged(async () => { const bt = writeBatch(db); bt.update(SD("bookings", moved), withLog({ status: "cancelled", updated: Date.now() }, "cancel", "перенос на " + shortDate(data.date) + " " + hm(data.start))); bt.delete(SD("busy", moved)); await bt.commit(); }); pushEvent(id, "resched", "client", { from: moved }); }
+    try { await logged(async () => { const bt = writeBatch(db); bt.update(SD("bookings", moved), withLog({ status: "cancelled", updated: Date.now() }, "cancel", "перенос на " + shortDate(data.date) + " " + hm(data.start))); await freeBusy(bt, MY[moved] || { id: moved }); await bt.commit(); }); pushEvent(id, "resched", "client", { from: moved }); }
     catch (e) { pushEvent(id, "new", "client"); toast("Новое время сохранено, но старую запись отменить не удалось — отмените её в «Мои записи»"); }
   }
   S.lastBooked = false; S.bookTab = "upcoming";
   Object.assign(S, { sel: [], artist: "any", date: null, time: null, calM: null, tried: false, addSvc: false, flowFrom: null, moveFrom: null, done: id, form: { name: f.name, surname: f.surname || "", phone: f.phone, note: "", agree: !!f.agree } });
   S.view = "done"; S.armed = null; render(false); window.scrollTo(0, 0);
 }
+// free a cancelled booking's time: staff delete the cell; the client uses her cancel key (she can't delete it)
+async function freeBusy(batch, b) {
+  const staff = S.mode === "owner" && (ROLE === "owner" || ROLE === "master");
+  if (!b.bz) { batch.delete(SD("busy", b.id)); return; }          // old booking: allowed once it is cancelled
+  if (staff) batch.delete(SD("busy", b.bz));
+  else batch.update(SD("busy", b.bz), { off: true, s: await cancelProof(b.id) });
+}
 async function cancelBooking(id) {
   try {
+    const b = findBookingAny(id);
     await logged(async () => {
       const batch = writeBatch(db);
       batch.update(SD("bookings", id), withLog({ status: "cancelled", updated: Date.now() }, "cancel"));
-      batch.delete(SD("busy", id));
+      await freeBusy(batch, b);
       await batch.commit();
     });
     pushEvent(id, "cancel", S.mode === "owner" ? "staff" : "client");
@@ -4045,15 +4112,16 @@ async function cancelBooking(id) {
   } catch (err) { toast(errText(err)); }
   S.armed = null; render(true);
 }
+function findBookingAny(id) { return (S.mode === "owner" && findBooking(id)) || MY[id] || { id }; }
 async function moveBooking(id, artist) {
   const b = findBooking(id);
-  if (!b || !artistFree(artist, b.date, b.start, b.dur, b.id)) { toast("У этого мастера уже занято"); render(true); return; }
+  if (!b || !artistFree(artist, b.date, b.start, b.dur, bz(b))) { toast("У этого мастера уже занято"); render(true); return; }
   try {
     const svcs = (b.services || []).filter(svcById);
     await logged(async () => {
       const batch = writeBatch(db);
       batch.update(SD("bookings", id), withLog(Object.assign({ artist, anyArtist: false, updated: Date.now() }, svcs.length ? { total: Math.round(sumFor(svcs, artist)) } : {}), "master", artistName(b.artist) + " → " + artistName(artist)));
-      batch.update(SD("busy", id), { artist });
+      batch.update(SD("busy", bz(b)), { artist });
       await batch.commit();
     });
     pushEvent(id, "move", "staff");

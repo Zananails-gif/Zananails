@@ -273,7 +273,7 @@ async function morning(env) {
   do { const l = await env.PUSH.list({ prefix: "st:", cursor }); cursor = l.list_complete ? null : l.cursor;
     for (const k of l.keys) { const salon = k.name.split(":")[1]; (bySalon[salon] = bySalon[salon] || []).push(k.name); } } while (cursor);
   for (const salon in bySalon) {
-    const busy = (await busyOn(salon, today)).filter(x => !x.brk);   // breaks / days off are not bookings
+    const busy = (await busyOn(salon, today)).filter(x => !x.brk && !x.off);   // breaks / days off / released times are not bookings
     for (const key of bySalon[salon]) {
       const s = await env.PUSH.get(key, "json"); if (!s || !s.prefs.am) continue;
       const mine = wholeSalon(s) ? busy : busy.filter(x => x.artist === s.artist);

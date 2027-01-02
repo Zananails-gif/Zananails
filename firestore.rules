@@ -64,6 +64,14 @@ service cloud.firestore {
     function photoFullOk() {
       return request.resource.data.keys().hasOnly(['img']) && request.resource.data.img is string && request.resource.data.img.size() <= 950000;
     }
+    // Отпечаток номера записи: по нему нельзя узнать сам номер
+    function busyKey(bid) { return hashing.sha256('b:' + bid).toHexString().lower(); }
+    function busyShapeOk() {
+      let d = request.resource.data;
+      return d.date is string && d.date.size() == 10 && d.start is int && d.start >= 0 && d.start < 1440
+        && d.dur is int && d.dur > 0 && d.dur <= 1440 && d.artist is string && d.artist.size() < 40
+        && d.get('chair', false) is bool && d.get('k', '') is string && d.get('k', '').size() <= 64;
+    }
     function myArtist() {
       return staffEmail() == '' ? ''
         : get(/databases/$(database)/documents/private/staff).data.get('map', {}).get(staffEmail(), '');
@@ -89,11 +97,15 @@ service cloud.firestore {
       allow list: if (custUid() != '' && resource.data.cuid == custUid()) || mainOwner() || (myArtist() != '' && (resource.data.artist == myArtist() || get(/databases/$(database)/documents/settings/salon).data.get('shareView', false) == true));
 
       allow create: if
-        request.resource.data.keys().hasOnly(['date','start','dur','artist','anyArtist','services','serviceNames','total','name','phone','note','status','created','updated','chair','consent','log','cuid'])
+        request.resource.data.keys().hasOnly(['date','start','dur','artist','anyArtist','services','serviceNames','total','name','phone','note','status','created','updated','chair','consent','log','cuid','bz'])
         && request.resource.data.get('log', []) is list && request.resource.data.get('log', []).size() <= 40
         && (!request.resource.data.keys().hasAny(['cuid']) || (custUid() != '' && request.resource.data.cuid == custUid()))
           && (!request.resource.data.keys().hasAny(['consent']) || (request.resource.data.consent is string && request.resource.data.consent.size() <= 40))
         && request.resource.data.get('chair', false) is bool
+        && request.resource.data.bz == busyKey(id)
+        && existsAfter(/databases/$(database)/documents/busy/$(request.resource.data.bz))
+        && getAfter(/databases/$(database)/documents/busy/$(request.resource.data.bz)).data.date == request.resource.data.date && getAfter(/databases/$(database)/documents/busy/$(request.resource.data.bz)).data.start == request.resource.data.start
+        && getAfter(/databases/$(database)/documents/busy/$(request.resource.data.bz)).data.dur == request.resource.data.dur && getAfter(/databases/$(database)/documents/busy/$(request.resource.data.bz)).data.artist == request.resource.data.artist
         && (request.resource.data.status == 'pending'
             || (request.resource.data.status == 'confirmed'
                 && (mainOwner()
@@ -120,9 +132,17 @@ service cloud.firestore {
           && request.resource.data.get('log', []) is list && request.resource.data.get('log', []).size() <= 40
         )
         || (
+          resource.data.status == 'confirmed' && !resource.data.keys().hasAny(['review'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['review'])
+          && request.resource.data.review is map && request.resource.data.review.keys().hasOnly(['rating','text','at'])
+          && request.resource.data.review.rating is int && request.resource.data.review.rating >= 1 && request.resource.data.review.rating <= 5
+          && request.resource.data.review.text is string && request.resource.data.review.text.size() <= 500 && request.resource.data.review.at is int
+          && request.time > timestamp.date(int(resource.data.date[0:4]), int(resource.data.date[5:7]), int(resource.data.date[8:10]))
+        )
+        || (
           myArtist() != ''
           && (resource.data.artist == myArtist() || (get(/databases/$(database)/documents/settings/salon).data.get('shareView', false) == true && get(/databases/$(database)/documents/settings/salon).data.get('shareEdit', false) == true))
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updated','date','start','dur','artist','anyArtist','services','serviceNames','total','chair','log','cuid'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updated','date','start','dur','artist','anyArtist','services','serviceNames','total','chair','log','cuid','revPub'])
           && request.resource.data.get('cuid', '') is string
           && request.resource.data.get('log', []) is list && request.resource.data.get('log', []).size() <= 40
           && request.resource.data.status in ['pending', 'confirmed', 'cancelled']
@@ -138,32 +158,30 @@ service cloud.firestore {
     // Занятое время (без имён и телефонов) — нужно всем, чтобы показывать свободные окна
     match /busy/{id} {
       allow read: if true;
-      allow create: if mainOwner() || (
+      allow create: if (
+        // онлайн-запись клиента (проверяется первой). Номер ячейки — отпечаток номера записи: сам номер записи
+        // (секретный ключ клиента) здесь не виден. Ячейка создаётся только вместе с «занятием» времени.
+        request.resource.data.keys().hasOnly(['date','start','dur','artist','chair','k']) && busyShapeOk()
+        && request.resource.data.k is string && request.resource.data.k.size() == 64
+        && id == busyKey(getAfter(/databases/$(database)/documents/claims/$(request.resource.data.artist + '~' + request.resource.data.date + '~' + string(request.resource.data.start - request.resource.data.start % 30))).data.b)
+      ) || mainOwner() || (
         // перерыв мастера: только в своей колонке
         myArtist() != '' && request.resource.data.get('brk', false) == true && request.resource.data.artist == myArtist()
-        && request.resource.data.keys().hasOnly(['date','start','dur','artist','brk','label'])
-        && request.resource.data.date is string && request.resource.data.date.size() == 10
-        && request.resource.data.start is int && request.resource.data.dur is int && request.resource.data.dur > 0 && request.resource.data.dur <= 1440
+        && request.resource.data.keys().hasOnly(['date','start','dur','artist','brk','label']) && busyShapeOk()
         && request.resource.data.get('label', '') is string && request.resource.data.get('label', '').size() <= 40
       ) || (
-        request.resource.data.keys().hasOnly(['date','start','dur','artist','chair'])
-        && request.resource.data.get('chair', false) == getAfter(/databases/$(database)/documents/bookings/$(id)).data.get('chair', false)
-        && getAfter(/databases/$(database)/documents/bookings/$(id)).data.status in ['pending', 'confirmed']
-        && request.resource.data.date == getAfter(/databases/$(database)/documents/bookings/$(id)).data.date
-        && request.resource.data.start == getAfter(/databases/$(database)/documents/bookings/$(id)).data.start
-        && request.resource.data.dur == getAfter(/databases/$(database)/documents/bookings/$(id)).data.dur
-        && request.resource.data.artist == getAfter(/databases/$(database)/documents/bookings/$(id)).data.artist
+        // запись, которую мастер внёс вручную
+        myArtist() != '' && request.resource.data.keys().hasOnly(['date','start','dur','artist','chair','k']) && busyShapeOk()
       );
-      allow update: if mainOwner() || (myArtist() != ''
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['date','start','dur','artist','chair'])
-        && request.resource.data.date == getAfter(/databases/$(database)/documents/bookings/$(id)).data.date
-        && request.resource.data.start == getAfter(/databases/$(database)/documents/bookings/$(id)).data.start
-        && request.resource.data.get('dur', 0) == getAfter(/databases/$(database)/documents/bookings/$(id)).data.dur
-        && request.resource.data.get('chair', false) == getAfter(/databases/$(database)/documents/bookings/$(id)).data.get('chair', false)
-        && request.resource.data.artist == getAfter(/databases/$(database)/documents/bookings/$(id)).data.artist
-        && (resource.data.artist == myArtist() || (get(/databases/$(database)/documents/settings/salon).data.get('shareView', false) == true && get(/databases/$(database)/documents/settings/salon).data.get('shareEdit', false) == true)));
-      allow delete: if mainOwner() || getAfter(/databases/$(database)/documents/bookings/$(id)).data.status == 'cancelled'
-        || (myArtist() != '' && resource.data.get('brk', false) == true && resource.data.artist == myArtist());
+      allow update: if mainOwner()
+        || (myArtist() != '' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['date','start','dur','artist','chair']) && busyShapeOk()
+            && (resource.data.artist == myArtist() || (get(/databases/$(database)/documents/settings/salon).data.get('shareView', false) == true && get(/databases/$(database)/documents/settings/salon).data.get('shareEdit', false) == true)))
+        // клиент отменил запись: освобождает время своим ключом отмены (он есть только у него)
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['off','s']) && request.resource.data.off == true
+            && request.resource.data.s is string && request.resource.data.s.size() == 64
+            && resource.data.get('k', '') != '' && hashing.sha256(request.resource.data.s).toHexString().lower() == resource.data.k);
+      allow delete: if mainOwner() || (myArtist() != '' && (resource.data.artist == myArtist() || (get(/databases/$(database)/documents/settings/salon).data.get('shareView', false) == true && get(/databases/$(database)/documents/settings/salon).data.get('shareEdit', false) == true)))
+        || getAfter(/databases/$(database)/documents/bookings/$(id)).data.status == 'cancelled';
     }
 
     // База клиентов (заметки, клиенты, добавленные вручную): только владелец и мастера
@@ -186,8 +204,9 @@ service cloud.firestore {
       }
       function claimStale(old) {
         return old.b == request.resource.data.b
-          || !exists(/databases/$(database)/documents/busy/$(old.b))
-          || !busyCovers(get(/databases/$(database)/documents/busy/$(old.b)).data, old);
+          || ((!exists(/databases/$(database)/documents/busy/$(old.b)) || !busyCovers(get(/databases/$(database)/documents/busy/$(old.b)).data, old))
+              && (!exists(/databases/$(database)/documents/busy/$(busyKey(old.b))) || get(/databases/$(database)/documents/busy/$(busyKey(old.b))).data.get('off', false) == true
+                  || !busyCovers(get(/databases/$(database)/documents/busy/$(busyKey(old.b))).data, old)));
       }
       allow read: if false;
       allow create: if claimOk(cid);
@@ -237,19 +256,14 @@ service cloud.firestore {
       allow delete: if mainOwner() || (myArtist() != '' && resource.data.artist == myArtist());
     }
     // Отзывы: видят все. Оставить может только клиент после подтверждённого визита —
-    // номер отзыва = номер его записи (секретный), один отзыв на одну запись.
+    // клиент пишет отзыв в свою запись, салон публикует его здесь (без номера записи).
     // Изменить или удалить может только владелец салона.
     match /reviews/{id} {
       allow read: if true;
-      allow create: if exists(/databases/$(database)/documents/bookings/$(id))
-        && get(/databases/$(database)/documents/bookings/$(id)).data.status == 'confirmed'
-        && request.time > timestamp.date(
-             int(get(/databases/$(database)/documents/bookings/$(id)).data.date[0:4]),
-             int(get(/databases/$(database)/documents/bookings/$(id)).data.date[5:7]),
-             int(get(/databases/$(database)/documents/bookings/$(id)).data.date[8:10]))
+      allow create: if (mainOwner() || myArtist() != '')
         && request.resource.data.keys().hasOnly(['artist','name','rating','text','created','edited'])
-        && request.resource.data.artist == get(/databases/$(database)/documents/bookings/$(id)).data.artist
-        && request.resource.data.name == get(/databases/$(database)/documents/bookings/$(id)).data.name
+        && request.resource.data.artist is string && request.resource.data.artist.size() < 40
+        && request.resource.data.name is string && request.resource.data.name.size() <= 60
         && request.resource.data.rating is int && request.resource.data.rating >= 1 && request.resource.data.rating <= 5
         && request.resource.data.text is string && request.resource.data.text.size() <= 500
         && request.resource.data.edited == false;
@@ -348,11 +362,15 @@ service cloud.firestore {
         allow list: if (custUid() != '' && resource.data.cuid == custUid()) || sOwner() || (sArtist() != '' && (resource.data.artist == sArtist() || get(/databases/$(database)/documents/salons/$(sid)/settings/salon).data.get('shareView', false) == true));
 
         allow create: if sActive()
-          && request.resource.data.keys().hasOnly(['date','start','dur','artist','anyArtist','services','serviceNames','total','name','phone','note','status','created','updated','chair','consent','log','cuid'])
+          && request.resource.data.keys().hasOnly(['date','start','dur','artist','anyArtist','services','serviceNames','total','name','phone','note','status','created','updated','chair','consent','log','cuid','bz'])
         && request.resource.data.get('log', []) is list && request.resource.data.get('log', []).size() <= 40
         && (!request.resource.data.keys().hasAny(['cuid']) || (custUid() != '' && request.resource.data.cuid == custUid()))
           && (!request.resource.data.keys().hasAny(['consent']) || (request.resource.data.consent is string && request.resource.data.consent.size() <= 40))
           && request.resource.data.get('chair', false) is bool
+          && request.resource.data.bz == busyKey(id)
+          && existsAfter(/databases/$(database)/documents/salons/$(sid)/busy/$(request.resource.data.bz))
+          && getAfter(/databases/$(database)/documents/salons/$(sid)/busy/$(request.resource.data.bz)).data.date == request.resource.data.date && getAfter(/databases/$(database)/documents/salons/$(sid)/busy/$(request.resource.data.bz)).data.start == request.resource.data.start
+          && getAfter(/databases/$(database)/documents/salons/$(sid)/busy/$(request.resource.data.bz)).data.dur == request.resource.data.dur && getAfter(/databases/$(database)/documents/salons/$(sid)/busy/$(request.resource.data.bz)).data.artist == request.resource.data.artist
           && (request.resource.data.status == 'pending'
               || (request.resource.data.status == 'confirmed'
                   && (sOwner()
@@ -379,9 +397,17 @@ service cloud.firestore {
           && request.resource.data.get('log', []) is list && request.resource.data.get('log', []).size() <= 40
           )
           || (
+            resource.data.status == 'confirmed' && !resource.data.keys().hasAny(['review'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['review'])
+            && request.resource.data.review is map && request.resource.data.review.keys().hasOnly(['rating','text','at'])
+            && request.resource.data.review.rating is int && request.resource.data.review.rating >= 1 && request.resource.data.review.rating <= 5
+            && request.resource.data.review.text is string && request.resource.data.review.text.size() <= 500 && request.resource.data.review.at is int
+            && request.time > timestamp.date(int(resource.data.date[0:4]), int(resource.data.date[5:7]), int(resource.data.date[8:10]))
+          )
+          || (
             sArtist() != ''
             && (resource.data.artist == sArtist() || (get(/databases/$(database)/documents/salons/$(sid)/settings/salon).data.get('shareView', false) == true && get(/databases/$(database)/documents/salons/$(sid)/settings/salon).data.get('shareEdit', false) == true))
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updated','date','start','dur','artist','anyArtist','services','serviceNames','total','chair','log','cuid'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updated','date','start','dur','artist','anyArtist','services','serviceNames','total','chair','log','cuid','revPub'])
           && request.resource.data.get('cuid', '') is string
           && request.resource.data.get('log', []) is list && request.resource.data.get('log', []).size() <= 40
             && request.resource.data.status in ['pending', 'confirmed', 'cancelled']
@@ -397,32 +423,30 @@ service cloud.firestore {
       // Занятое время (без имён и телефонов) — нужно всем, чтобы показывать свободные окна
       match /busy/{id} {
         allow read: if true;
-        allow create: if sOwner() || (
+        allow create: if (
+          // онлайн-запись клиента (проверяется первой). Номер ячейки — отпечаток номера записи: сам номер записи
+          // (секретный ключ клиента) здесь не виден. Ячейка создаётся только вместе с «занятием» времени.
+          request.resource.data.keys().hasOnly(['date','start','dur','artist','chair','k']) && busyShapeOk()
+          && request.resource.data.k is string && request.resource.data.k.size() == 64
+          && id == busyKey(getAfter(/databases/$(database)/documents/salons/$(sid)/claims/$(request.resource.data.artist + '~' + request.resource.data.date + '~' + string(request.resource.data.start - request.resource.data.start % 30))).data.b)
+        ) || sOwner() || (
           // перерыв мастера: только в своей колонке
           sArtist() != '' && request.resource.data.get('brk', false) == true && request.resource.data.artist == sArtist()
-          && request.resource.data.keys().hasOnly(['date','start','dur','artist','brk','label'])
-          && request.resource.data.date is string && request.resource.data.date.size() == 10
-          && request.resource.data.start is int && request.resource.data.dur is int && request.resource.data.dur > 0 && request.resource.data.dur <= 1440
+          && request.resource.data.keys().hasOnly(['date','start','dur','artist','brk','label']) && busyShapeOk()
           && request.resource.data.get('label', '') is string && request.resource.data.get('label', '').size() <= 40
         ) || (
-          request.resource.data.keys().hasOnly(['date','start','dur','artist','chair'])
-          && request.resource.data.get('chair', false) == getAfter(/databases/$(database)/documents/salons/$(sid)/bookings/$(id)).data.get('chair', false)
-          && getAfter(/databases/$(database)/documents/salons/$(sid)/bookings/$(id)).data.status in ['pending', 'confirmed']
-          && request.resource.data.date == getAfter(/databases/$(database)/documents/salons/$(sid)/bookings/$(id)).data.date
-          && request.resource.data.start == getAfter(/databases/$(database)/documents/salons/$(sid)/bookings/$(id)).data.start
-          && request.resource.data.dur == getAfter(/databases/$(database)/documents/salons/$(sid)/bookings/$(id)).data.dur
-          && request.resource.data.artist == getAfter(/databases/$(database)/documents/salons/$(sid)/bookings/$(id)).data.artist
+          // запись, которую мастер внёс вручную
+          sArtist() != '' && request.resource.data.keys().hasOnly(['date','start','dur','artist','chair','k']) && busyShapeOk()
         );
-        allow update: if sOwner() || (sArtist() != ''
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['date','start','dur','artist','chair'])
-          && request.resource.data.date == getAfter(/databases/$(database)/documents/salons/$(sid)/bookings/$(id)).data.date
-          && request.resource.data.start == getAfter(/databases/$(database)/documents/salons/$(sid)/bookings/$(id)).data.start
-          && request.resource.data.get('dur', 0) == getAfter(/databases/$(database)/documents/salons/$(sid)/bookings/$(id)).data.dur
-          && request.resource.data.get('chair', false) == getAfter(/databases/$(database)/documents/salons/$(sid)/bookings/$(id)).data.get('chair', false)
-          && request.resource.data.artist == getAfter(/databases/$(database)/documents/salons/$(sid)/bookings/$(id)).data.artist
-          && (resource.data.artist == sArtist() || (get(/databases/$(database)/documents/salons/$(sid)/settings/salon).data.get('shareView', false) == true && get(/databases/$(database)/documents/salons/$(sid)/settings/salon).data.get('shareEdit', false) == true)));
-        allow delete: if sOwner() || getAfter(/databases/$(database)/documents/salons/$(sid)/bookings/$(id)).data.status == 'cancelled'
-          || (sArtist() != '' && resource.data.get('brk', false) == true && resource.data.artist == sArtist());
+        allow update: if sOwner()
+          || (sArtist() != '' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['date','start','dur','artist','chair']) && busyShapeOk()
+              && (resource.data.artist == sArtist() || (get(/databases/$(database)/documents/salons/$(sid)/settings/salon).data.get('shareView', false) == true && get(/databases/$(database)/documents/salons/$(sid)/settings/salon).data.get('shareEdit', false) == true)))
+          // клиент отменил запись: освобождает время своим ключом отмены (он есть только у него)
+          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['off','s']) && request.resource.data.off == true
+              && request.resource.data.s is string && request.resource.data.s.size() == 64
+              && resource.data.get('k', '') != '' && hashing.sha256(request.resource.data.s).toHexString().lower() == resource.data.k);
+        allow delete: if sOwner() || (sArtist() != '' && (resource.data.artist == sArtist() || (get(/databases/$(database)/documents/salons/$(sid)/settings/salon).data.get('shareView', false) == true && get(/databases/$(database)/documents/salons/$(sid)/settings/salon).data.get('shareEdit', false) == true)))
+          || getAfter(/databases/$(database)/documents/salons/$(sid)/bookings/$(id)).data.status == 'cancelled';
       }
 
       // База клиентов (заметки, клиенты, добавленные вручную): только владелец и мастера
@@ -445,8 +469,9 @@ service cloud.firestore {
         }
         function claimStale(old) {
           return old.b == request.resource.data.b
-            || !exists(/databases/$(database)/documents/salons/$(sid)/busy/$(old.b))
-            || !busyCovers(get(/databases/$(database)/documents/salons/$(sid)/busy/$(old.b)).data, old);
+            || ((!exists(/databases/$(database)/documents/salons/$(sid)/busy/$(old.b)) || !busyCovers(get(/databases/$(database)/documents/salons/$(sid)/busy/$(old.b)).data, old))
+                && (!exists(/databases/$(database)/documents/salons/$(sid)/busy/$(busyKey(old.b))) || get(/databases/$(database)/documents/salons/$(sid)/busy/$(busyKey(old.b))).data.get('off', false) == true
+                    || !busyCovers(get(/databases/$(database)/documents/salons/$(sid)/busy/$(busyKey(old.b))).data, old)));
         }
         allow read: if false;
         allow create: if claimOk(cid);
@@ -494,19 +519,14 @@ service cloud.firestore {
         allow delete: if sOwner() || (sArtist() != '' && resource.data.artist == sArtist());
       }
       // Отзывы: видят все. Оставить может только клиент после подтверждённого визита —
-      // номер отзыва = номер его записи (секретный), один отзыв на одну запись.
+      // клиент пишет отзыв в свою запись, салон публикует его здесь (без номера записи).
       // Изменить или удалить может только владелец салона.
       match /reviews/{id} {
         allow read: if true;
-        allow create: if exists(/databases/$(database)/documents/salons/$(sid)/bookings/$(id))
-          && get(/databases/$(database)/documents/salons/$(sid)/bookings/$(id)).data.status == 'confirmed'
-          && request.time > timestamp.date(
-               int(get(/databases/$(database)/documents/salons/$(sid)/bookings/$(id)).data.date[0:4]),
-               int(get(/databases/$(database)/documents/salons/$(sid)/bookings/$(id)).data.date[5:7]),
-               int(get(/databases/$(database)/documents/salons/$(sid)/bookings/$(id)).data.date[8:10]))
+        allow create: if (sOwner() || sArtist() != '')
           && request.resource.data.keys().hasOnly(['artist','name','rating','text','created','edited'])
-          && request.resource.data.artist == get(/databases/$(database)/documents/salons/$(sid)/bookings/$(id)).data.artist
-          && request.resource.data.name == get(/databases/$(database)/documents/salons/$(sid)/bookings/$(id)).data.name
+          && request.resource.data.artist is string && request.resource.data.artist.size() < 40
+          && request.resource.data.name is string && request.resource.data.name.size() <= 60
           && request.resource.data.rating is int && request.resource.data.rating >= 1 && request.resource.data.rating <= 5
           && request.resource.data.text is string && request.resource.data.text.size() <= 500
           && request.resource.data.edited == false;
