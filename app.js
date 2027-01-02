@@ -3164,12 +3164,13 @@ function vWorks() {
 }
 
 /* ---------- cabinet: owner's report ---------- */
+// S.repOff: 0 = this day/week/month, -1 = the one before, … (arrows ‹ › in the report)
 function periodRange(p) {
-  const t = todayKey(), d = dateOf(t);
-  if (p === "day") return [t, t, "Сегодня, " + shortDate(t)];
-  if (p === "week") { const from = addDays(t, -((d.getDay() + 6) % 7)), to = addDays(from, 6); const a = dateOf(from), b = dateOf(to);
+  const off = Math.min(0, S.repOff || 0), t0 = todayKey();
+  if (p === "day") { const t = addDays(t0, off); return [t, t, (off === 0 ? "Сегодня, " : off === -1 ? "Вчера, " : "") + shortDate(t)]; }
+  if (p === "week") { const d0 = dateOf(t0), from = addDays(addDays(t0, -((d0.getDay() + 6) % 7)), off * 7), to = addDays(from, 6); const a = dateOf(from), b = dateOf(to);
     return [from, to, a.getDate() + (a.getMonth() === b.getMonth() ? "" : " " + MONG[a.getMonth()]) + "–" + b.getDate() + " " + MONG[b.getMonth()]]; }
-  const from = t.slice(0, 8) + "01", to = keyOf(new Date(d.getFullYear(), d.getMonth() + 1, 0));
+  const d0 = dateOf(t0), d = new Date(d0.getFullYear(), d0.getMonth() + off, 1), from = keyOf(d), to = keyOf(new Date(d.getFullYear(), d.getMonth() + 1, 0));
   return [from, to, MONN[d.getMonth()] + " " + d.getFullYear()];
 }
 async function loadReport() {
@@ -3197,6 +3198,7 @@ function payCard(L, paid) {
   return `<div class="card stack" style="gap:6px"><div class="row" style="justify-content:space-between"><b>Оплачено (отмечено)</b><b class="price">${rub(sum)}</b></div>
     <span class="small muted">${n} ${plural(n, ["запись", "записи", "записей"])} · ${Object.keys(PAY_M).filter(m => by[m]).map(m => PAY_M[m] + " " + rub(by[m])).join(" · ")}</span></div>`;
 }
+const repNav = (label, extra) => `<div class="rep-nav"><button class="rep-arr" data-act="rep-step" data-v="-1" aria-label="Предыдущий период">‹</button><div class="rep-lbl"><b>${esc(label)}</b>${extra ? `<span class="tiny muted">${extra}</span>` : ""}</div><button class="rep-arr" data-act="rep-step" data-v="1" aria-label="Следующий период"${(S.repOff || 0) >= 0 ? " disabled" : ""}>›</button></div>`;
 function vReport() {
   const [, , label] = periodRange(S.repPeriod);
   const L = (REPORT && REPORT.list) || [];
@@ -3219,7 +3221,7 @@ function vReport() {
   }).join("");
   return `<h1 class="h1" style="font-size:26px">Отчёт</h1>
   <div class="seg" role="group" aria-label="Период">${seg}</div>
-  <div class="small muted" style="font-weight:600;margin-top:-8px">${esc(label)}${REPORT && REPORT.loading ? " · обновляем…" : ""}</div>
+  ${repNav(label, REPORT && REPORT.loading ? "обновляем…" : "")}
   ${REPORT && REPORT.err ? `<div class="note">${ICON.info}<span>Не удалось загрузить отчёт. Проверьте интернет.</span></div>` : ""}
   <div class="stat3">
     <div class="card"><span class="tiny muted">Клиентов</span><b>${done.length}</b></div>
@@ -3251,7 +3253,7 @@ function vReportMaster(mine) {
   const planned = L.filter(b => (b.status === "confirmed" || b.status === "pending") && !isDone(b));
   return `${mine ? `<h1 class="h1" style="font-size:26px">Мой заработок</h1>
   <div class="seg" role="group" aria-label="Период">${seg}</div>
-  <div class="small muted" style="font-weight:600;margin-top:-8px">${esc(label)}${planned.length ? " · ещё запланировано: " + planned.length + " на " + rub(sumTotal(planned)) : ""}</div>` : header("Отчёт · " + label, a ? a.name : "Мастер", "report")}
+  ${repNav(label, planned.length ? "ещё запланировано: " + planned.length + " на " + rub(sumTotal(planned)) : "")}` : header("Отчёт · " + label, a ? a.name : "Мастер", "report")}
   <div class="stat3">
     <div class="card"><span class="tiny muted">Клиентов</span><b>${done.length}</b></div>
     <div class="card"><span class="tiny muted">${mine ? "Заработано" : "Выручка"}</span><b>${rub(sumTotal(done))}</b></div>
@@ -3813,7 +3815,8 @@ document.addEventListener("click", async e => {
     case "w-arm": S.armed = "w:" + v; render(true); break;
     case "w-del": deleteWork(v); break;
     case "w-hide": { const w = ALL_WORKS.find(x => x.id === v); if (w) { try { await updateDoc(SD("works", v), { hidden: !w.hidden }); toast(w.hidden ? "Фото снова видно клиентам" : "Фото скрыто от клиентов"); } catch (err) { toast(errText(err)); } } break; }
-    case "rep-period": S.repPeriod = v; loadReport(); render(true); break;
+    case "rep-period": S.repPeriod = v; S.repOff = 0; loadReport(); render(true); break;
+    case "rep-step": S.repOff = Math.min(0, (S.repOff || 0) + (+v)); loadReport(); render(true); break;
     case "rep-master": S.repMaster = v; go("reportMaster"); break;
     case "login-mode": S.login.mode = S.login.mode === "register" ? "login" : "register"; S.login.err = ""; S.login.info = ""; render(true); break;
     case "pw-eye": S.pwShow[v] = !S.pwShow[v]; render(true); { const i = document.getElementById(v); if (i) { i.focus(); const n = i.value.length; try { i.setSelectionRange(n, n); } catch (er) {} } } break;

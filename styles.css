@@ -510,3 +510,8 @@ input:not([type=checkbox]):not([type=radio]),select,textarea{border-color:var(--
 .svc-n{flex:1;min-width:0}
 .svc-p{white-space:nowrap}.svc-p b{color:var(--fg)}
 .svc-row.more{color:var(--accent-text,var(--accent));font-weight:700}
+/* report: ‹ period › */
+.rep-nav{display:flex;align-items:center;gap:8px;margin-top:-6px}
+.rep-arr{width:44px;height:44px;flex:none;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--fg);font-size:24px;line-height:1;cursor:pointer}
+.rep-arr:disabled{opacity:.35;cursor:default}
+.rep-lbl{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;text-align:center;gap:2px}
