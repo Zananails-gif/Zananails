@@ -81,6 +81,9 @@ const preArtist = () => PRE_ARTIST && SET && SET.artists.some(a => a.id === PRE_
 const salonUrl = (sid, owner) => location.origin + location.pathname + "?s=" + (sid || "main") + (owner ? "#owner" : "");
 
 const ICON = {
+  note: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 4h16v12H8l-4 4z"/></svg>',
+  cam: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="3.5"/></svg>',
+  lock: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg>',
   mail: '<svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>',
   users: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c.8-3.5 3.2-5.5 6-5.5s5.2 2 6 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M21 20c-.5-2.6-1.9-4.4-3.8-5.1"/></svg>',
   sms: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 10h8M8 13h5"/></svg>',
@@ -380,6 +383,8 @@ const TPL_DEFAULT = {
   salon: "Здравствуйте! Я записался(-ась) онлайн: {дата} в {время}, {услуги}, мастер {мастер}. Имя: {имя}, телефон: {телефон}.",
   remind: "Здравствуйте, {имя}! Давно вас не было в «{салон}» 💅 Пора обновить маникюр? Выберите удобное время: {ссылка}"
 };
+const REMIND_APPT = "Здравствуйте, {имя}! Напоминаем о записи в «{салон}»: {дата} в {время}, {услуги}, мастер {мастер}. Адрес: {адрес}. Ждём вас!";
+const REVIEW_ASK = "Здравствуйте, {имя}! Спасибо, что были у нас в «{салон}». Нам очень важно ваше мнение — оставьте, пожалуйста, отзыв: {ссылка}";
 const TPL_KEYS = ["{имя}", "{дата}", "{время}", "{услуги}", "{мастер}", "{салон}", "{адрес}", "{ссылка}", "{телефон}"];
 const tplText = k => { const t = SET && SET.msgTpl && SET.msgTpl[k]; return t && t.trim() ? t : TPL_DEFAULT[k]; };
 function fillTpl(t, b) {
@@ -687,7 +692,52 @@ function deriveMaster() {
   if (!shareView()) JDAY = MASTER_ALL.filter(b => b.date === S.jDate);
 }
 let jdayShared = false;
+/* ---- salon-only extras of a booking (never in the booking itself, which the client can read):
+   bookingNotes/{bookingId} = { date, artist, color, pay: { sum, method, at, by }, updated }
+   bookingPhotos/{id} = { booking, date, artist, thumb, at, by }, bookingPhotoFull/{same id} = { img }
+   The salon's note about the client is the client card's note (clients/{key}.note). ---- */
+const BK_COLORS = { green: "#6CC57C", yellow: "#F3CF5C", teal: "#7FDCCF", purple: "#B99AF0", red: "#F48A80", lime: "#C3DB42", blue: "#86B2EE" };
+const BK_COLOR_NAMES = { green: "зелёный", yellow: "жёлтый", teal: "бирюзовый", purple: "фиолетовый", red: "красный", lime: "салатовый", blue: "синий" };
+const PAY_M = { cash: "наличные", card: "карта", transfer: "перевод" };
+let BNOTES = {}, PH_BY_B = {}, unsubBn = null, unsubPh = null;
+const bnAsked = new Set(), phAsked = new Set();
+function watchExtras() {
+  if (unsubBn) { unsubBn(); unsubBn = null; } if (unsubPh) { unsubPh(); unsubPh = null; }
+  if (ROLE !== "owner" && ROLE !== "master") return;
+  const k = S.jDate;
+  unsubBn = onSnapshot(query(SC("bookingNotes"), where("date", "==", k)), snap => { snap.docs.forEach(d => { BNOTES[d.id] = d.data(); }); renderSoon(true); }, () => {});
+  unsubPh = onSnapshot(query(SC("bookingPhotos"), where("date", "==", k)), snap => {
+    Object.keys(PH_BY_B).forEach(id => { PH_BY_B[id] = PH_BY_B[id].filter(x => x.date !== k); });
+    snap.docs.forEach(d => { const x = Object.assign({ id: d.id }, d.data()); (PH_BY_B[x.booking] = PH_BY_B[x.booking] || []).push(x); });
+    Object.values(PH_BY_B).forEach(l => l.sort((a, b) => a.at - b.at)); renderSoon(true);
+  }, () => {});
+}
+function loadExtras(id) {
+  if (ROLE !== "owner" && ROLE !== "master") return;
+  if (!bnAsked.has(id) && !(id in BNOTES)) { bnAsked.add(id); getDoc(SD("bookingNotes", id)).then(d => { if (d.exists()) { BNOTES[id] = d.data(); renderSoon(true); } }).catch(() => {}); }
+  if (!phAsked.has(id)) { phAsked.add(id); getDocs(query(SC("bookingPhotos"), where("booking", "==", id))).then(q => { if (q.docs.length || !PH_BY_B[id]) { PH_BY_B[id] = q.docs.map(d => Object.assign({ id: d.id }, d.data())).sort((a, b) => a.at - b.at); renderSoon(true); } }).catch(() => {}); }
+}
+async function saveBn(b, patch) {
+  const cur = BNOTES[b.id] || {}, data = Object.assign({}, cur, patch, { date: b.date, artist: b.artist, updated: Date.now() });
+  Object.keys(data).forEach(k => { if (data[k] === null || data[k] === undefined || data[k] === "") delete data[k]; });
+  await setDoc(SD("bookingNotes", b.id), data); BNOTES[b.id] = data;
+}
+async function addBkPhoto(b, file) {
+  S.phBusy = b.id; render(true);
+  try {
+    const img = await loadImg(file), id = doc(SC("bookingPhotos")).id, now = Date.now();
+    const thumb = toJpeg(img, 420, 60000), full = toJpeg(img, 1280, 700000);
+    const bt = writeBatch(db);
+    bt.set(SD("bookingPhotoFull", id), { img: full });
+    bt.set(SD("bookingPhotos", id), { booking: b.id, date: b.date, artist: b.artist, thumb, at: now, by: logWho().slice(0, 60) });
+    await bt.commit();
+    const l = PH_BY_B[b.id] = PH_BY_B[b.id] || []; if (!l.some(x => x.id === id)) l.push({ id, booking: b.id, date: b.date, artist: b.artist, thumb, at: now });
+    toast("Фото добавлено");
+  } catch (err) { toast(err && err.message === "bad image" ? "Не удалось открыть фото. Попробуйте другое." : errText(err)); }
+  S.phBusy = null; render(true);
+}
 function watchJday() {
+  watchExtras();
   if (ROLE === "master" && !shareView()) { if (unsubJday) { unsubJday(); unsubJday = null; } jdayShared = false; deriveMaster(); return; }
   if (unsubJday) { unsubJday(); unsubJday = null; }
   if (ROLE !== "owner" && ROLE !== "master") return;
@@ -2137,8 +2187,12 @@ function jDayStrip(k) {
   return `<div class="days jdays" role="group" aria-label="Выбор дня">${h}</div>`;
 }
 function vJournal() {
-  const k = S.jDate, H = 56, OPEN = SET.open, CLOSE = SET.close;
+  const k = S.jDate, H = 56;
   const day = JDAY.filter(b => b.status !== "cancelled");
+  const dayBrk = BUSY.filter(x => x.brk && x.date === k);
+  let OPEN = SET.open, CLOSE = SET.close;
+  day.concat(dayBrk).forEach(b => { OPEN = Math.min(OPEN, Math.floor(b.start / 60) * 60); CLOSE = Math.max(CLOSE, Math.ceil((b.start + b.dur) / 60) * 60); });
+  CLOSE = Math.min(CLOSE, 1440);
   const revenue = day.reduce((n, b) => n + Number(b.total || 0), 0);
   const ARTS = ROLE === "master" && !shareView() ? SET.artists.filter(x => x.id === MY_ARTIST) : SET.artists;
   const cols = Math.max(1, ARTS.length);
@@ -2150,8 +2204,13 @@ function vJournal() {
     const i = Math.max(0, ARTS.findIndex(a => a.id === b.artist));
     const cls = b.status === "pending" ? "a-pending" : "a-confirmed";
     const svcs = (b.serviceNames || []).join(", ");
-    return `<button class="appt ${cls}" data-act="open" data-v="${esc(b.id)}" style="top:${(b.start - OPEN) / 60 * H + 2}px;height:${Math.max(22, b.dur / 60 * H - 4)}px;left:calc(44px + ${i} * ${colW} + 3px);width:calc(${colW} - 6px)" aria-label="${esc(b.name)}, ${hm(b.start)}, ${esc(svcs)}">
-      <span style="font-weight:700;opacity:.85">${hm(b.start)}–${hm(b.start + b.dur)}</span><b>${esc(b.name)}</b><span>${esc(svcs)}</span></button>`;
+    const w = workHours(b.artist, k), off = !w || b.start < w[0] || b.start + b.dur > w[1];
+    const bn = BNOTES[b.id] || {}, col = BK_COLORS[bn.color], ph = (PH_BY_B[b.id] || []).length;
+    const cn = (CLIENT_DOCS[clientKey(b.name, b.phone).slice(0, 60)] || {}).note || "";
+    const tint = col ? `;background:${col}33;box-shadow:inset 4px 0 0 ${col};color:var(--fg)` : "";
+    const icons = (cn ? `<i class="ji" aria-label="Есть заметка">${ICON.note}</i>` : "") + (ph ? `<i class="ji" aria-label="Есть фото">${ICON.cam}</i>` : "") + (bn.pay ? `<i class="ji paid">оплачено</i>` : "");
+    return `<button class="appt ${cls}" data-act="open" data-v="${esc(b.id)}" style="top:${(b.start - OPEN) / 60 * H + 2}px;height:${Math.max(22, b.dur / 60 * H - 4)}px;left:calc(44px + ${i} * ${colW} + 3px);width:calc(${colW} - 6px)${tint}" aria-label="${esc(b.name)}, ${hm(b.start)}, ${esc(svcs)}">
+      <span style="font-weight:700;opacity:.85">${hm(b.start)}–${hm(b.start + b.dur)}${off ? " · вне графика" : ""}${icons ? `<span class="jicons">${icons}</span>` : ""}</span><b>${esc(b.name)}</b><span>${esc(svcs)}</span>${cn ? `<span class="jnote">${esc(cn.slice(0, 60))}</span>` : ""}</button>`;
   }).join("");
   // master breaks / time off (grey blocks); tap to remove
   const brks = BUSY.filter(x => x.brk && x.date === k && ARTS.some(a => a.id === x.artist)).map(x => {
@@ -2160,7 +2219,9 @@ function vJournal() {
       <span style="font-weight:700;opacity:.85">${hm(x.start)}–${hm(x.start + x.dur)}</span><b>${esc(x.label || "Перерыв")}</b>${armed ? `<span style="color:var(--bad);font-weight:700">Нажмите ещё раз — удалить</span>` : ""}</button>`; }).join("");
   const offs = ARTS.map((a, i) => { if (!SCHED_ON[a.id]) return "";
     const w = workHours(a.id, k), seg = (x, y) => y > x ? `<div class="j-off" style="top:${(x - OPEN) / 60 * H}px;height:${(y - x) / 60 * H}px;left:calc(44px + ${i} * ${colW});width:calc(${colW})"></div>` : "";
-    return w ? seg(OPEN, Math.min(CLOSE, w[0])) + seg(Math.max(OPEN, w[1]), CLOSE) : seg(OPEN, CLOSE); }).join("");
+    return w ? seg(OPEN, Math.min(CLOSE, w[0])) + seg(Math.max(OPEN, w[1]), CLOSE) : seg(OPEN, CLOSE); }).join("")
+    + (OPEN < SET.open ? `<div class="j-off" style="top:0;height:${(SET.open - OPEN) / 60 * H}px;left:44px;right:0"></div>` : "")
+    + (CLOSE > SET.close ? `<div class="j-off" style="top:${(SET.close - OPEN) / 60 * H}px;height:${(CLOSE - SET.close) / 60 * H}px;left:44px;right:0"></div>` : "");
   const nm = nowMin();
   const nowLine = (k === todayKey() && nm >= OPEN && nm <= CLOSE) ? `<div class="now" style="top:${(nm - OPEN) / 60 * H}px"></div>` : "";
   return `<div class="jhead"><div><div class="step">Журнал записей</div><h1 class="h1">${esc(k === todayKey() ? "Сегодня, " + shortDate(k) : longDate(k))}</h1></div>
@@ -2170,10 +2231,11 @@ function vJournal() {
   ${notifCard()}
   <div class="btns"><button class="btn" style="flex:2" data-act="mb-new">${ICON.plus}Записать клиента</button><button class="btn ghost" style="flex:1" data-act="brk-new">Перерыв</button></div>
   <div class="stats"><span class="stat"><b>${day.length}</b> ${plural(day.length, ["запись", "записи", "записей"])}</span><span class="stat">Выручка: <b>${rub(revenue)}</b></span>${k !== todayKey() ? `<button class="stat" data-act="jtoday" style="font-weight:700;color:var(--accent)">К сегодняшнему дню</button>` : ""}</div>
-  ${isClosed(k) ? `<div class="empty">Выходной день.</div>` : `
+  ${isClosed(k) && !day.length ? `<div class="empty">Выходной день. Можно записать клиента вне графика — кнопка «Записать клиента».</div>` : `
+  ${isClosed(k) ? `<div class="note" style="margin:0">${ICON.info}<span>Выходной день по графику — записи вне графика.</span></div>` : ""}
   <div class="jgrid${S.jSlide ? " slide-" + S.jSlide : ""}" data-swipe="jday">
     <div class="jcols" style="grid-template-columns:repeat(${cols},minmax(0,1fr))">${ARTS.map(a => `<span>${esc(a.name)}</span>`).join("")}</div>
-    <div class="jbody" style="height:${(CLOSE - OPEN) / 60 * H + 8}px;margin-top:8px">${hours}${vlines}${offs}${k >= todayKey() ? jSlots(ARTS, OPEN, CLOSE, H, colW, k) : ""}${blocks}${brks}${nowLine}</div>
+    <div class="jbody" style="height:${(CLOSE - OPEN) / 60 * H + 8}px;margin-top:8px">${hours}${vlines}${offs}${k >= todayKey() && !isClosed(k) ? jSlots(ARTS, OPEN, CLOSE, H, colW, k) : ""}${blocks}${brks}${nowLine}</div>
   </div>`}
   <div class="legend"><span><i style="background:var(--accent-soft);outline:1.5px dashed var(--accent)"></i>Новая, ждёт подтверждения</span><span><i style="background:var(--accent-soft)"></i>Подтверждена</span></div>`;
 }
@@ -2189,8 +2251,8 @@ function mbCheck(M) {
   const hit = BUSY.filter(b => b.artist === artist && b.date === M.date && t < b.start + b.dur && b.start < end).sort((a, b) => a.start - b.start)[0];
   const chairBad = chair && !chairFree(M.date, t, dur);
   const w = staffHours(artist, M.date), outside = !w || t < w[0] || end > w[1];
-  if (!hit && !chairBad && !outside) return { ok: true, dur, end };
-  const res = { ok: false, dur, end, hit, chairBad, outside, fixes: [] };
+  if (!hit && !chairBad) return { ok: true, dur, end, outside, w };
+  const res = { ok: false, dur, end, hit, chairBad, outside, w, fixes: [] };
   if (hit) {
     if (hit.start > t && hit.start - t >= 15) res.fixes.push({ act: "mb-fixdur", v: hit.start - t, label: `Сократить до ${durTxt(hit.start - t)} (до ${hm(hit.start)})` });
     const early = hit.start - dur;
@@ -2229,9 +2291,8 @@ function vManual() {
   <div class="card stack"><b>Дата и время</b>
     <label class="field" for="mbDate">Дата<input id="mbDate" type="date" value="${esc(M.date)}" min="${todayKey()}"></label>
     ${!M.artist ? `<div class="small muted">Выберите мастера.</div>` : !dur ? `<div class="small muted">Выберите услуги — покажем свободное время.</div>`
-      : isClosed(M.date) ? `<div class="small muted">Выходной день.</div>`
-      : `${slots.length ? `<span class="small" style="font-weight:600">Свободное время${own ? "" : " · " + esc(artistName(M.artist))}</span><div class="slots">${slots.map(t => `<button class="slot" data-act="mb-time" data-v="${t}" aria-pressed="${M.time === t && !M.exact}">${hm(t)}</button>`).join("")}</div>`
-        : `<div class="small muted">Свободных получасовых окон нет${chair ? " (или занято педикюрное кресло)" : ""} — укажите точное время.</div>`}
+      : `${isClosed(M.date) ? `<div class="small muted">Выходной день по графику — укажите точное время.</div>` : ""}${slots.length ? `<span class="small" style="font-weight:600">Свободное время${own ? "" : " · " + esc(artistName(M.artist))}</span><div class="slots">${slots.map(t => `<button class="slot" data-act="mb-time" data-v="${t}" aria-pressed="${M.time === t && !M.exact}">${hm(t)}</button>`).join("")}</div>`
+        : isClosed(M.date) ? "" : `<div class="small muted">Свободных получасовых окон нет${chair ? " (или занято педикюрное кресло)" : ""} — укажите точное время.</div>`}
       <label class="field" for="mbExact">Или точное время
         <span class="exact-row"><input id="mbExact" type="time" step="300" value="${M.time != null ? hm(M.time) : ""}"${M.exact ? ' class="on"' : ""}>${M.time != null ? `<span class="small muted">до ${hm(M.time + dur)}</span>` : ""}</span></label>
       ${mbStatus(M)}`}
@@ -2247,15 +2308,21 @@ function vManual() {
     <label class="field" for="mbNote">Комментарий (необязательно)<input id="mbNote" maxlength="250" autocomplete="off" value="${esc(M.note)}" placeholder="Например: записалась по телефону"></label>
   </div>`;
 }
+// before / after working hours or on a day off: allowed, just said calmly
+function outsideNote(M, c) {
+  const nm = ROLE === "master" ? "Вы работаете" : esc(artistName(M.artist)) + " работает";
+  const when = !c.w ? "Выходной день" : M.time < c.w[0] ? "До начала рабочего дня" : "После рабочего времени";
+  return `<div class="info-box" role="status">${ICON.info}<span><b>${when}</b>${c.w ? ` (${nm} ${hm(c.w[0])}–${hm(c.w[1])})` : ""}. Можно записать — клиенты онлайн это время не увидят.</span></div>`;
+}
 function mbStatus(M) {
   const c = mbCheck(M); if (!c) return "";
-  if (c.ok) return `<div class="ok-box" role="status">${ICON.check}<span>${hm(M.time)}–${hm(c.end)} свободно</span></div>`;
+  if (c.ok) return c.outside ? outsideNote(M, c) : `<div class="ok-box" role="status">${ICON.check}<span>${hm(M.time)}–${hm(c.end)} свободно</span></div>`;
   const who = c.hit ? busyWho(c.hit.id) : "";
   const head = c.hit ? `Пересекается с ${c.hit.brk ? "перерывом" : "записью"}${who ? ": " + esc(who) : ""}, ${hm(c.hit.start)}–${hm(c.hit.start + c.hit.dur)}`
-    : c.chairBad ? "Занято педикюрное кресло" : "Вне рабочего времени";
+    : "Занято педикюрное кресло";
   const over = c.hit ? Math.min(c.end, c.hit.start + c.hit.dur) - Math.max(M.time, c.hit.start) : 0;
   return `<div class="warn-box stack" role="alert"><b>${head}</b>
-    ${c.hit ? `<span class="small">${hm(M.time)}–${hm(c.end)} заходит на ${esc(durTxt(over))} в ${c.hit.brk ? "перерыв" : "чужую запись"}.</span>` : c.outside && !c.chairBad ? `<span class="small">Мастер в это время не работает.</span>` : ""}
+    ${c.hit ? `<span class="small">${hm(M.time)}–${hm(c.end)} заходит на ${esc(durTxt(over))} в ${c.hit.brk ? "перерыв" : "чужую запись"}.</span>` : ""}
     ${c.hit && c.chairBad ? `<span class="small">И педикюрное кресло в это время занято.</span>` : ""}
     ${c.fixes.map(f => `<button type="button" class="btn ghost sm" data-act="${f.act}" data-v="${f.v}">${esc(f.label)}</button>`).join("")}
     <label class="consent-row" for="mbForce" style="margin-top:2px"><input type="checkbox" id="mbForce" ${M.force ? "checked" : ""}><span>Всё равно записать${c.hit ? " (наложение)" : ""}</span></label></div>`;
@@ -3005,13 +3072,22 @@ async function loadReport() {
   renderSoon(true);
   try {
     const q = await getDocs(query(SC("bookings"), where("date", ">=", from), where("date", "<=", to)));
-    REPORT = { key, loading: false, list: q.docs.map(d => Object.assign({ id: d.id }, d.data())) };
+    const paid = {}; try { const pq = await getDocs(query(SC("bookingNotes"), where("date", ">=", from), where("date", "<=", to))); pq.docs.forEach(d => { if (d.data().pay) paid[d.id] = d.data(); }); } catch (e) {}
+    REPORT = { key, loading: false, list: q.docs.map(d => Object.assign({ id: d.id }, d.data())), paid };
   } catch (e) { REPORT = { key, loading: false, list: [], err: true }; }
   renderSoon(true);
 }
 const isDone = b => b.status === "confirmed" && (b.date < todayKey() || (b.date === todayKey() && b.start + b.dur <= nowMin()));
 const sumTotal = l => l.reduce((n, b) => n + Number(b.total || 0), 0);
 const hoursTxt = m => (Math.round(m / 6) / 10).toLocaleString("ru-RU");
+function payCard(L, paid) {
+  if (!paid) return "";
+  const ids = new Set(L.filter(b => b.status !== "cancelled").map(b => b.id)), by = { cash: 0, card: 0, transfer: 0 }; let sum = 0, n = 0;
+  Object.keys(paid).forEach(id => { if (!ids.has(id)) return; const p = paid[id].pay; sum += Number(p.sum) || 0; n++; by[p.method] = (by[p.method] || 0) + (Number(p.sum) || 0); });
+  if (!n) return `<p class="tiny muted">Оплаты ещё не отмечались — отметьте в записи: «Оплата».</p>`;
+  return `<div class="card stack" style="gap:6px"><div class="row" style="justify-content:space-between"><b>Оплачено (отмечено)</b><b class="price">${rub(sum)}</b></div>
+    <span class="small muted">${n} ${plural(n, ["запись", "записи", "записей"])} · ${Object.keys(PAY_M).filter(m => by[m]).map(m => PAY_M[m] + " " + rub(by[m])).join(" · ")}</span></div>`;
+}
 function vReport() {
   const [, , label] = periodRange(S.repPeriod);
   const L = (REPORT && REPORT.list) || [];
@@ -3041,6 +3117,7 @@ function vReport() {
     <div class="card"><span class="tiny muted">Выручка</span><b>${rub(total)}</b></div>
     <div class="card"><span class="tiny muted">Отмены</span><b style="color:var(--bad)">${canc.length}</b></div>
   </div>
+  ${payCard(L, REPORT && REPORT.paid)}
   ${planned.length ? `<p class="small muted">Ещё запланировано: ${planned.length} ${plural(planned.length, ["запись", "записи", "записей"])} на ${rub(sumTotal(planned))}</p>` : ""}
   <h2 class="h2">По мастерам</h2>
   ${cards}
@@ -3094,6 +3171,42 @@ function saveBar() {
 function findBooking(id) {
   return JDAY.find(b => b.id === id) || PENDING.find(b => b.id === id) || RECENT.find(b => b.id === id) || MASTER_ALL.find(b => b.id === id);
 }
+function bkExtras(b, edit) {
+  loadExtras(b.id);
+  const key = clientKey(b.name, b.phone).slice(0, 60), cd = CLIENT_DOCS[key] || {}, bn = BNOTES[b.id] || {}, ph = PH_BY_B[b.id] || [];
+  const dis = edit ? "" : "disabled";
+  const noteTxt = S.bkNote && S.bkNote.id === b.id ? S.bkNote.text : (cd.note || "");
+  const pay = bn.pay, pm = S.payM || (pay && pay.method) || "cash";
+  const past = b.date < todayKey() || (b.date === todayKey() && b.start <= nowMin());
+  const remind = fillTpl(REMIND_APPT, b), review = fillTpl(REVIEW_ASK, b);
+  const hist = histNotes(b);
+  return `<div class="card stack bk-x">
+      <div class="row" style="justify-content:space-between"><b>Заметка салона</b><span class="tiny muted" style="display:flex;gap:4px;align-items:center">${ICON.lock}клиент не видит</span></div>
+      <textarea id="bkNote" rows="3" maxlength="1000" aria-label="Заметка салона о клиенте" placeholder="Например: тонкие ногти, любит нюд, аллергия на…" ${dis} data-bk="${esc(b.id)}">${esc(noteTxt)}</textarea>
+      <div class="row" style="justify-content:space-between;gap:8px"><span class="tiny muted">Видна во всех записях этого клиента</span>${edit && S.bkNote && S.bkNote.id === b.id && S.bkNote.text !== (cd.note || "") ? `<button class="btn sm" data-act="bk-note-save" data-v="${esc(b.id)}" style="margin:0">Сохранить</button>` : ""}</div>
+    </div>
+    <div class="card stack bk-x"><b>Цвет в журнале</b>
+      <div class="bk-colors" role="group" aria-label="Цвет записи">${Object.keys(BK_COLORS).map(c => `<button type="button" class="bk-col${bn.color === c ? " on" : ""}" style="background:${BK_COLORS[c]}" data-act="bk-color" data-v="${esc(b.id)}|${c}" aria-label="${BK_COLOR_NAMES[c]}" aria-pressed="${bn.color === c}" ${dis}></button>`).join("")}</div>
+      ${bn.color && edit ? `<button class="linkbtn tiny" data-act="bk-color" data-v="${esc(b.id)}|" style="align-self:flex-start">Убрать цвет</button>` : `<span class="tiny muted">Например: зелёный — постоянный клиент, красный — часто опаздывает.</span>`}
+    </div>
+    <div class="card stack bk-x"><b>Фото работы</b>
+      <div class="bk-photos">${ph.map(x => `<span class="bk-ph"><button type="button" class="bk-ph-img" data-act="bk-ph-open" data-v="${esc(x.id)}" aria-label="Открыть фото"><img src="${esc(x.thumb)}" alt="Фото работы"></button>${edit ? `<button type="button" class="bk-ph-del" data-act="bk-ph-del" data-v="${esc(b.id)}|${esc(x.id)}" aria-label="Удалить фото">×</button>` : ""}</span>`).join("")}
+        ${edit ? `<button type="button" class="bk-ph-add" data-act="bk-ph-add" data-v="${esc(b.id)}" aria-label="Добавить фото" ${S.phBusy === b.id ? "disabled" : ""}>${S.phBusy === b.id ? "…" : "+"}</button>` : ""}</div>
+      ${S.phView ? `<div class="bk-ph-big"><img src="${esc(S.phView.img)}" alt="Фото работы"><div class="btns">${ROLE === "owner" || b.artist === MY_ARTIST ? `<button class="btn sm" data-act="bk-ph-work" style="margin:0">Добавить в «Работы»</button>` : ""}<button class="btn sm ghost" data-act="bk-ph-close" style="margin:0">Закрыть</button></div></div>` : ""}
+      <span class="tiny muted">Видно только салону.</span>
+    </div>
+    <div class="card stack bk-x">
+      <div class="row" style="justify-content:space-between"><b>Оплата</b><span class="small muted">Оплачено <b style="color:var(--fg)">${rub(pay ? pay.sum : 0)}</b> из ${rub(b.total)}</span></div>
+      ${pay && !S.payEdit ? `<div class="ok-box">${ICON.check}<span>${rub(pay.sum)} · ${esc(PAY_M[pay.method] || "")} · ${esc(pay.by || "")}, ${esc(dtShort(pay.at))}</span></div>
+        ${edit ? `<div class="btns"><button class="btn sm ghost" data-act="pay-edit" style="margin:0">Изменить</button><button class="btn sm ghost" data-act="pay-clear" data-v="${esc(b.id)}" style="margin:0">Снять отметку</button></div>` : ""}`
+      : edit ? `<div class="seg" role="group" aria-label="Способ оплаты">${Object.keys(PAY_M).map(m => `<button type="button" data-act="pay-m" data-v="${m}" aria-pressed="${pm === m}">${PAY_M[m][0].toUpperCase() + PAY_M[m].slice(1)}</button>`).join("")}</div>
+        <div class="row" style="gap:8px"><input id="bkPay" type="number" inputmode="decimal" min="0" step="1" aria-label="Сумма оплаты" value="${Math.round(pay ? pay.sum : (b.total || 0))}" style="flex:1;min-width:0"><button class="btn sm" data-act="pay-save" data-v="${esc(b.id)}" style="margin:0">Оплачено</button></div>
+        <span class="tiny muted">Суммы видны в «Отчёте».</span>` : `<span class="small muted">Не отмечено.</span>`}
+    </div>
+    ${b.phone && b.status !== "cancelled" ? (past ? msgButtons("Попросить отзыв", waLink(b.phone, review), tgLink("", review), smsLink(b.phone, review), maxBtn("", review, b.phone))
+      : msgButtons("Напомнить клиенту о записи", waLink(b.phone, remind), tgLink("", remind), smsLink(b.phone, remind), maxBtn("", remind, b.phone))) : ""}
+    ${hist ? `<details class="card bk-x"><summary class="small" style="font-weight:700;cursor:pointer">История записи</summary><div style="margin-top:8px">${hist}</div></details>` : ""}`;
+}
 function sheet() {
   const b = findBooking(S.sheet);
   if (!b) return "";
@@ -3110,8 +3223,9 @@ function sheet() {
       <div class="sumrow"><span class="muted">Услуги</span><span>${esc((b.serviceNames || []).join(", "))}</span></div>
       <div class="sumrow"><span class="muted">Мастер</span><span>${esc(artistName(b.artist))}</span></div>
       <div class="sumrow"><span class="muted">Итого</span><span class="price">${rub(b.total)}</span></div>
-      ${b.note ? `<div class="sumrow"><span class="muted">Комментарий</span><span>«${esc(b.note)}»</span></div>` : ""}
+      ${b.note ? `<div class="sumrow"><span class="muted">Комментарий клиента</span><span>«${esc(b.note)}»</span></div>` : ""}
     </div>
+    ${bkExtras(b, edit)}
     ${(() => { if (b.status === "cancelled" || !edit) return ""; const c = clientList().find(x => x.key === clientKey(b.name, b.phone)); if (!c) return "";
       const prev = c.list.filter(x => x.id !== b.id && x.status !== "cancelled" && (x.date + hm(x.start)) < (b.date + hm(b.start))).sort((x, y) => (y.date + hm(y.start)).localeCompare(x.date + hm(x.start)))[0];
       if (!prev) return "";
@@ -3142,6 +3256,15 @@ function renderSoon(background) {
 }
 document.addEventListener("focusout", () => { if (deferred) { deferred = false; setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) render(true); else deferred = true; }, 0); } });
 
+// show / hide the note's «Сохранить» button without redrawing (keeps the keyboard open)
+function refreshSheetBtn() {
+  const t = document.getElementById("bkNote"); if (!t || !S.bkNote) return;
+  const b = findBooking(S.bkNote.id); if (!b || !canEditBooking(b)) return;
+  const orig = (CLIENT_DOCS[clientKey(b.name, b.phone).slice(0, 60)] || {}).note || "";
+  let btn = overlay.querySelector('[data-act="bk-note-save"]');
+  if (S.bkNote.text === orig) { if (btn) btn.remove(); return; }
+  if (!btn) { const row = t.nextElementSibling; if (!row) return; btn = document.createElement("button"); btn.className = "btn sm"; btn.dataset.act = "bk-note-save"; btn.dataset.v = b.id; btn.style.margin = "0"; btn.textContent = "Сохранить"; row.appendChild(btn); }
+}
 function refreshChrome() {
   if (SET) topBar();
   if (S.mode === "owner" && USER && ROLE && !ownerDenied && SET) bar.innerHTML = S.view === "resched" && S.rs ? barResched() : S.view === "manual" && S.mb ? barManual() : S.view === "design" && ROLE === "owner" ? barDesign() : (S.view === "settings" && ROLE === "owner" ? saveBar() : "") + ownerTabs();
@@ -3297,7 +3420,33 @@ document.addEventListener("click", async e => {
       try { await logged(() => updateDoc(SD("bookings", v), withLog({ status: "confirmed", updated: Date.now() }, "confirm"))); pushEvent(v, "confirm", "staff"); S.sheet = v; toast("Запись подтверждена. Сообщите клиенту."); }
       catch (err) { toast(errText(err)); }
       render(true); break;
-    case "open": S.sheet = v; S.armed = null; render(true); break;
+    case "open": S.sheet = v; S.armed = null; S.bkNote = null; S.payEdit = false; S.payM = null; S.phView = null; render(true); break;
+    case "bk-note-save": { const b = findBooking(v); if (!b || !S.bkNote) break;
+      try { const key = clientKey(b.name, b.phone), old = CLIENT_DOCS[key.slice(0, 60)] || {};
+        await saveClientCard(key, { name: old.name || b.name, phone: old.phone || b.phone || "", note: S.bkNote.text.trim().slice(0, 1000) });
+        toast("Заметка сохранена"); S.bkNote = null; } catch (er) { toast(errText(er)); } render(true); break; }
+    case "bk-color": { const [id, c] = v.split("|"), b = findBooking(id); if (!b) break;
+      try { await saveBn(b, { color: c || null }); } catch (er) { toast(errText(er)); } render(true); break; }
+    case "bk-ph-add": { const b = findBooking(v); if (b) pickImage(f => addBkPhoto(b, f)); break; }
+    case "bk-ph-del": { const [id, pid] = v.split("|");
+      if (S.armed !== "ph:" + pid) { S.armed = "ph:" + pid; toast("Нажмите × ещё раз, чтобы удалить фото"); break; }
+      try { const bt = writeBatch(db); bt.delete(SD("bookingPhotos", pid)); bt.delete(SD("bookingPhotoFull", pid)); await bt.commit(); PH_BY_B[id] = (PH_BY_B[id] || []).filter(x => x.id !== pid); S.armed = null; S.phView = null; toast("Фото удалено"); }
+      catch (er) { toast(errText(er)); } render(true); break; }
+    case "bk-ph-open": { try { const d = await getDoc(SD("bookingPhotoFull", v)); S.phView = { id: v, img: d.exists() ? d.data().img : "" }; if (!S.phView.img) { const l = Object.values(PH_BY_B).flat().find(x => x.id === v); S.phView.img = l ? l.thumb : ""; } } catch (er) { toast(errText(er)); } render(true); break; }
+    case "bk-ph-close": S.phView = null; render(true); break;
+    case "bk-ph-work": { const P = S.phView, b = findBooking(S.sheet); if (!P || !P.img || !b) break;
+      const l = (PH_BY_B[b.id] || []).find(x => x.id === P.id); const firstCat = ((svcById((b.services || [])[0]) || {}).cat) || (CATS.find(c => SET.services.some(x => x.cat === c.id)) || CATS[0]).id;
+      S.workDraft = { thumb: l ? l.thumb : P.img, img: P.img, title: (b.serviceNames || [])[0] || "", cat: firstCat, artist: b.artist };
+      S.sheet = null; S.phView = null; go("works"); break; }
+    case "pay-m": S.payM = v; render(true); break;
+    case "pay-edit": S.payEdit = true; render(true); break;
+    case "pay-save": { const b = findBooking(v), e = document.getElementById("bkPay"); if (!b) break;
+      const sum = Math.round(Number(String(e ? e.value : "").replace(",", ".")) || 0);
+      if (sum < 0 || sum > 10000000) { toast("Проверьте сумму"); break; }
+      try { await saveBn(b, { pay: { sum, method: S.payM || ((BNOTES[b.id] || {}).pay || {}).method || "cash", at: Date.now(), by: logWho().slice(0, 60) } }); S.payEdit = false; S.payM = null; toast("Оплата отмечена: " + rub(sum)); }
+      catch (er) { toast(errText(er)); } render(true); break; }
+    case "pay-clear": { const b = findBooking(v); if (!b) break;
+      try { await saveBn(b, { pay: null }); toast("Отметка об оплате снята"); } catch (er) { toast(errText(er)); } render(true); break; }
     case "close": S.sheet = null; S.armed = null; render(true); break;
     case "adm-scope": if (S.adm) { S.adm.scope = v; render(true); } break;
     case "adm-add": addAdmin(); break;
@@ -3599,6 +3748,7 @@ document.addEventListener("input", e => {
   else if (S.mb && t.id === "mbNote") S.mb.note = t.value;
   else if (t.id === "revEditText" && S.revEdit) S.revEdit.text = t.value;
   else if (t.id === "lEmail") S.login.email = t.value;
+  else if (t.id === "bkNote") { S.bkNote = { id: t.dataset.bk, text: t.value }; refreshSheetBtn(); }
   else if (t.id === "cuName") S.cust.name = t.value;
   else if (t.id === "cuPhone") S.cust.phone = t.value;
   else if (t.id === "cuEmail") S.cust.email = t.value;

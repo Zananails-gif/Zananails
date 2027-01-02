@@ -43,6 +43,27 @@ service cloud.firestore {
         && d.email == request.auth.token.get('email', '').lower()
         && d.created is int && d.updated is int;
     }
+    // Служебные данные записи (цвет, оплата) — только салон
+    function bookingNoteOk() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['date','artist','color','pay','updated'])
+        && d.date is string && d.date.size() == 10 && d.artist is string && d.artist.size() <= 40
+        && d.get('color', '') is string && d.get('color', '').size() <= 12
+        && (!d.keys().hasAny(['pay']) || (d.pay is map && d.pay.keys().hasOnly(['sum','method','at','by'])
+            && d.pay.sum is number && d.pay.sum >= 0 && d.pay.sum <= 10000000
+            && d.pay.method in ['cash','card','transfer'] && d.pay.at is int && d.pay.by is string && d.pay.by.size() <= 60))
+        && d.updated is int;
+    }
+    function bookingPhotoOk() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['booking','date','artist','thumb','at','by'])
+        && d.booking is string && d.booking.size() <= 40 && d.date is string && d.date.size() == 10
+        && d.artist is string && d.artist.size() <= 40 && d.thumb is string && d.thumb.size() <= 120000
+        && d.at is int && d.by is string && d.by.size() <= 60;
+    }
+    function photoFullOk() {
+      return request.resource.data.keys().hasOnly(['img']) && request.resource.data.img is string && request.resource.data.img.size() <= 950000;
+    }
     function myArtist() {
       return staffEmail() == '' ? ''
         : get(/databases/$(database)/documents/private/staff).data.get('map', {}).get(staffEmail(), '');
@@ -172,6 +193,20 @@ service cloud.firestore {
       allow create: if claimOk(cid);
       allow update: if claimOk(cid) && claimStale(resource.data);
       allow delete: if mainOwner();
+    }
+    // Заметки к записи, фото работы и оплата — только салон (клиент их не видит)
+    match /bookingNotes/{id} {
+      allow read: if mainOwner() || myArtist() != '';
+      allow create, update: if (mainOwner() || myArtist() != '') && bookingNoteOk();
+      allow delete: if mainOwner();
+    }
+    match /bookingPhotos/{id} {
+      allow read, delete: if mainOwner() || myArtist() != '';
+      allow create: if (mainOwner() || myArtist() != '') && bookingPhotoOk();
+    }
+    match /bookingPhotoFull/{id} {
+      allow read, delete: if mainOwner() || myArtist() != '';
+      allow create: if (mainOwner() || myArtist() != '') && photoFullOk();
     }
     // Аккаунты клиентов: клиент видит и меняет только свой; салон ищет аккаунт по телефону
     match /accounts/{uid} {
@@ -417,6 +452,19 @@ service cloud.firestore {
         allow create: if claimOk(cid);
         allow update: if claimOk(cid) && claimStale(resource.data);
         allow delete: if sOwner();
+      }
+      match /bookingNotes/{id} {
+        allow read: if sOwner() || sArtist() != '';
+        allow create, update: if (sOwner() || sArtist() != '') && bookingNoteOk();
+        allow delete: if sOwner();
+      }
+      match /bookingPhotos/{id} {
+        allow read, delete: if sOwner() || sArtist() != '';
+        allow create: if (sOwner() || sArtist() != '') && bookingPhotoOk();
+      }
+      match /bookingPhotoFull/{id} {
+        allow read, delete: if sOwner() || sArtist() != '';
+        allow create: if (sOwner() || sArtist() != '') && photoFullOk();
       }
       match /accounts/{uid} {
         allow get: if custUid() == uid || sOwner() || sArtist() != '';

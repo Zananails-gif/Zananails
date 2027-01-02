@@ -447,3 +447,23 @@ textarea{font:inherit;font-size:16px;border:1px solid var(--line2);border-radius
 .warn-box .btn{margin:0;background:var(--surface)}
 @media (prefers-color-scheme: dark){.ok-box{background:#1E3A2A;color:#BFE6CC}
 .warn-box{background:#3A2618;border-color:#7A4E2C;color:#F2D3B8}.warn-box b{color:#FFD9B5}}
+/* booking extras: note, colour, photos, payment; journal marks */
+.info-box{display:flex;gap:8px;align-items:flex-start;padding:10px 12px;border-radius:12px;background:#EEF2FB;color:#243B6B;font-size:13px;line-height:1.4}
+@media (prefers-color-scheme: dark){.info-box{background:#1F2A44;color:#CFDBF5}}
+.bk-x{gap:10px}
+.bk-x textarea{width:100%;box-sizing:border-box;min-height:84px;border-radius:12px;border:1px solid var(--line2);padding:10px 12px;font:inherit;font-size:14px;background:var(--surface);color:var(--fg);resize:vertical}
+.bk-colors{display:flex;justify-content:space-between;gap:4px}
+.bk-col{width:40px;height:40px;border-radius:20px;border:0;padding:0;flex-shrink:0}
+.bk-col.on{box-shadow:0 0 0 3px var(--bg),0 0 0 5px var(--accent)}
+.bk-photos{display:flex;flex-wrap:wrap;gap:8px}
+.bk-ph{position:relative}
+.bk-ph-img{width:88px;height:88px;border-radius:12px;overflow:hidden;border:0;padding:0;background:var(--line)}
+.bk-ph-img img{width:100%;height:100%;object-fit:cover;display:block}
+.bk-ph-del{position:absolute;top:-8px;right:-8px;width:30px;height:30px;border-radius:15px;border:1px solid var(--line2);background:var(--surface);color:var(--fg);font-size:18px;line-height:1}
+.bk-ph-add{width:88px;height:88px;border-radius:12px;border:2px dashed var(--accent);background:var(--accent-soft);color:var(--accent);font-size:30px;font-weight:700}
+.bk-ph-big{display:flex;flex-direction:column;gap:8px}
+.bk-ph-big img{width:100%;border-radius:12px;display:block}
+.jicons{display:inline-flex;gap:4px;margin-left:6px;vertical-align:middle}
+.ji{display:inline-flex;align-items:center;font-style:normal}
+.ji.paid{font-size:10px;font-weight:800;color:var(--ok)}
+.jnote{font-style:italic;opacity:.85;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
